@@ -483,6 +483,81 @@ summary("Parser: intersection keeps anchors on both sides")
 		`got ${JSON.stringify(pc)}`)
 }
 
+summary("Parser: scope and environment names")
+{
+	const src = "\\begin{circuitikz}[scale=2]\n\\begin{scope}[shift={(3,0)}, rotate=90]\n\\draw (0,0) -- (1,0);\n\\end{scope}\n\\end{circuitikz}"
+	const collector = new DiagnosticsCollector(src)
+	const doc = parseTikz(src, collector)
+	const kinds = doc.statements.map((s) => s.kind)
+	assert(eqDeep(kinds, ["begin-tikzpicture", "begin-scope", "draw", "end-scope", "end-tikzpicture"]),
+		"begin/scope/draw/end-scope/end parse in order", `got ${JSON.stringify(kinds)}`)
+	assert(doc.statements[0].env === "circuitikz" && doc.statements[4].env === "circuitikz", "environment name is kept on begin and end")
+	const scopeOpts = doc.statements[1].options?.entries.map((e) => [e.key, e.value])
+	assert(eqDeep(scopeOpts, [["shift", "{(3,0)}"], ["rotate", "90"]]), "scope options are parsed",
+		`got ${JSON.stringify(scopeOpts)}`)
+	assert(!collector.all().some((d) => d.code === "parse-unknown-env"), "scope is no longer an unknown environment")
+	assert(eqDeep(doc.environmentOptions?.entries.map((e) => [e.key, e.value]), [["scale", "2"]]),
+		"scope options don't replace the picture's options")
+}
+
+summary("Parser: pole options stay whole")
+{
+	const src = "\\draw (0,0) to[R, *-o] (2,0) to[C, -*] (4,0) to[short, o-] (6,0) to[L, od-os] (8,0);"
+	const doc = parseTikz(src, new DiagnosticsCollector(src))
+	const keys = doc.statements[0].elements.filter((e) => e.kind === "to").map((e) => e.options.entries[1].key)
+	assert(eqDeep(keys, ["*-o", "-*", "o-", "od-os"]), "each pole option is one key", `got ${JSON.stringify(keys)}`)
+}
+
+// --- Macro expansion ------------------------------------------------------------------ //
+
+const { expandMacros } = await import(`${rootSrc}/import/macroExpander.ts`)
+
+summary("Macros: \\newcommand, \\def, arguments and optional defaults")
+{
+	const src = [
+		"\\newcommand{\\Rin}{R_{in}}",
+		"\\def\\gnd{node[ground]{}}",
+		"\\newcommand{\\res}[2]{to[R, l=$#1$] (#2)}",
+		"\\newcommand{\\opt}[2][1k]{to[R=#1] (#2)}",
+		"\\draw (0,0) \\res{\\Rin}{2,0} \\gnd;",
+		"\\draw (0,1) \\opt{3,1};",
+		"\\draw (0,2) \\opt[10k]{3,2};",
+	].join("\n")
+	const r = expandMacros(src)
+	const lines = r.text.split("\n")
+	assert(lines.length === 7, "line count is unchanged", `got ${lines.length}`)
+	assert(lines.slice(0, 4).every((l) => l.trim() === ""), "definitions are blanked")
+	assert(lines[4] === "\\draw (0,0) to[R, l=$R_{in}$] (2,0) node[ground]{};", "arguments and nested macros expand",
+		`got ${lines[4]}`)
+	assert(lines[5] === "\\draw (0,1) to[R=1k] (3,1);", "optional argument uses its default", `got ${lines[5]}`)
+	assert(lines[6] === "\\draw (0,2) to[R=10k] (3,2);", "optional argument can be given", `got ${lines[6]}`)
+	assert(eqDeep([...r.used].sort(), ["Rin", "gnd", "opt", "res"]), "used macros are reported", `got ${JSON.stringify(r.used)}`)
+	assert(r.problems.length === 0, "no problems", JSON.stringify(r.problems))
+}
+
+summary("Macros: multi-line bodies keep later lines in place; comments and recursion")
+{
+	const src = "\\newcommand{\\two}{\\draw (0,0) -- (1,0);\n\\draw (1,0) -- (1,1);}\n\\two\n\\draw (5,5) -- (6,5);"
+	const r = expandMacros(src)
+	const lines = r.text.split("\n")
+	assert(lines.length === 4, "line count is unchanged", `got ${lines.length}`)
+	assert(lines[2] === "\\draw (0,0) -- (1,0); \\draw (1,0) -- (1,1);", "a multi-line body goes on one line", `got ${lines[2]}`)
+	assert(lines[3] === "\\draw (5,5) -- (6,5);", "the next statement stays on its own line")
+
+	const commented = expandMacros("% \\newcommand{\\x}{y}\n\\draw (0,0) -- (1,0);")
+	assert(commented.definitions.length === 0, "a definition in a comment is ignored")
+
+	const loop = expandMacros("\\def\\loop{\\loop}\n\\loop")
+	assert(loop.problems.length === 1, "a macro that uses itself stops with one problem", JSON.stringify(loop.problems))
+
+	const none = "\\draw (0,0) to[R] (2,0);"
+	assert(expandMacros(none).text === none, "source without macros is returned unchanged")
+
+	const missing = expandMacros("\\newcommand{\\two}[2]{#1 #2}\n\\two{a}")
+	assert(missing.problems.length === 1 && missing.text.includes("\\two"), "a missing argument is reported and left in place",
+		JSON.stringify(missing))
+}
+
 // --- Done -------------------------------------------------------------------------------- //
 
 console.log(`\n${passes} passed, ${failures} failed`)

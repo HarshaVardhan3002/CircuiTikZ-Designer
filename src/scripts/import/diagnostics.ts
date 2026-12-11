@@ -67,10 +67,9 @@ export interface ImportResult {
 	 */
 	sourceText: string
 	/**
-	 * Optional top-level tikz settings (preamble, environment options) parsed from a JSON save
-	 * file. Ignored for TikZ imports - the TikZ transformer synthesises these from
-	 * \ctikzset / \usetikzlibrary statements into its own settings object, which callers apply
-	 * independently.
+	 * Optional Designer environment settings (voltage style, voltage direction, label alignment),
+	 * applied by applyImportResult. A JSON save file carries its own; a TikZ import sets them only
+	 * when the source chose any, through \ctikzset or the picture's options.
 	 */
 	tikzSettings?: unknown
 }

@@ -31,6 +31,8 @@ export type TikzStatement =
 	| UseTikzLibraryStatement
 	| BeginTikzPictureStatement
 	| EndTikzPictureStatement
+	| BeginScopeStatement
+	| EndScopeStatement
 	| UnknownStatement
 
 export interface BaseNode {
@@ -75,12 +77,26 @@ export interface UseTikzLibraryStatement extends BaseNode {
 /** `\begin{tikzpicture}[options]` */
 export interface BeginTikzPictureStatement extends BaseNode {
 	kind: "begin-tikzpicture"
+	/** Environment name: "tikzpicture", "circuitikz", or an unrelated one that is ignored. */
+	env: string
 	options: TikzOptionList | undefined
 }
 
 /** `\end{tikzpicture}` */
 export interface EndTikzPictureStatement extends BaseNode {
 	kind: "end-tikzpicture"
+	env: string
+}
+
+/** `\begin{scope}[options]` - its transformations apply until the matching `\end{scope}`. */
+export interface BeginScopeStatement extends BaseNode {
+	kind: "begin-scope"
+	options: TikzOptionList | undefined
+}
+
+/** `\end{scope}` */
+export interface EndScopeStatement extends BaseNode {
+	kind: "end-scope"
 }
 
 /** An uninterpreted statement we couldn't match - preserved so the user sees it in diagnostics. */
@@ -351,7 +367,7 @@ class TikzParser {
 
 	// ------------- \begin / \end ----------------------------------------------------------- //
 
-	private parseBegin(): BeginTikzPictureStatement | UnknownStatement {
+	private parseBegin(): BeginTikzPictureStatement | BeginScopeStatement | UnknownStatement {
 		const startTok = this.consume("COMMAND", "\\begin") // already verified
 		// Expect {name}
 		if (!this.check("LBRACE")) return this.unknownFromHere(startTok, "\\begin without a following {environment}")
@@ -366,6 +382,13 @@ class TikzParser {
 			return this.unknownFromHere(startTok, "\\begin{...} was never closed with a '}'")
 		}
 
+		// A scope carries transformations / styles for its body.
+		if (envName === "scope") {
+			let scopeOptions: TikzOptionList | undefined
+			if (this.check("LBRACKET")) scopeOptions = this.parseOptionList()
+			return { kind: "begin-scope", options: scopeOptions, line: startTok.line, column: startTok.column }
+		}
+
 		// Only tikzpicture/circuitikz are meaningful to us. Anything else becomes an unknown
 		// statement so we don't try to treat its body as top-level.
 		if (envName !== "tikzpicture" && envName !== "circuitikz") {
@@ -378,7 +401,7 @@ class TikzParser {
 					suggestion: "If this environment contains your circuit, unwrap it so the \\draw / \\node statements are at the top level.",
 				}
 			)
-			return { kind: "begin-tikzpicture", options: undefined, line: startTok.line, column: startTok.column }
+			return { kind: "begin-tikzpicture", env: envName, options: undefined, line: startTok.line, column: startTok.column }
 		}
 
 		// Optional [options].
@@ -386,16 +409,16 @@ class TikzParser {
 		if (this.check("LBRACKET")) {
 			options = this.parseOptionList()
 		}
-		return { kind: "begin-tikzpicture", options, line: startTok.line, column: startTok.column }
+		return { kind: "begin-tikzpicture", env: envName, options, line: startTok.line, column: startTok.column }
 	}
 
-	private parseEnd(): EndTikzPictureStatement | UnknownStatement {
+	private parseEnd(): EndTikzPictureStatement | EndScopeStatement | UnknownStatement {
 		const startTok = this.consume("COMMAND", "\\end")
 		if (!this.match("LBRACE")) return this.unknownFromHere(startTok, "\\end without a following {environment}")
-		// Consume identifier + close brace - the name is purely cosmetic for our purposes.
-		if (this.check("IDENTIFIER")) this.advance()
+		const env = this.check("IDENTIFIER") ? this.advance().value : ""
 		this.match("RBRACE")
-		return { kind: "end-tikzpicture", line: startTok.line, column: startTok.column }
+		if (env === "scope") return { kind: "end-scope", line: startTok.line, column: startTok.column }
+		return { kind: "end-tikzpicture", env, line: startTok.line, column: startTok.column }
 	}
 
 	// ------------- \ctikzset ---------------------------------------------------------------- //

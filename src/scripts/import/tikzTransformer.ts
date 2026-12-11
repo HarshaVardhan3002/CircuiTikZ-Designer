@@ -16,6 +16,7 @@ import {
 	parseTikz,
 } from "../internal"
 import type { ComponentSaveObject } from "../internal"
+import { expandMacros } from "./macroExpander"
 
 /**
  * Stage 6/7 - translate a parsed {@link TikzDocument} into Designer
@@ -39,15 +40,29 @@ import type { ComponentSaveObject } from "../internal"
  *   • `\node (n1) at (x,y) {text};`            → RectangleComponent with text
  *   • Named references `(R1)` / `(R1.north)`   → resolved against earlier coordinates
  *   • `\coordinate (p) at (x,y);`              → adds a named point (no component)
- *   • `\ctikzset{...}`, `\usetikzlibrary{...}` → already hoisted by the parser; ignored here
+ *   • `\ctikzset{...}` and picture options     → styles (european resistors, voltage dir, ...)
+ *   • `scale` / `shift` / `rotate`, `scope`     → applied to coordinates (and shapes with `transform shape`)
+ *   • `\newcommand` / `\def` macros            → expanded first (see macroExpander.ts)
  *
  * Things it doesn't handle (and why):
  *   • Arbitrary Bezier curves / `plot` / `arc`  - Designer has no equivalent primitive.
  *   • `pic`, `rectangle`, `circle` filled shapes - partial support via shape detection below.
  */
 export function transformTikz(sourceText: string): ImportResult {
-	const collector = new DiagnosticsCollector(sourceText)
-	const doc = parseTikz(sourceText, collector)
+	// Expand \newcommand / \def macros first. Line numbers are preserved, so diagnostics (which
+	// show the expanded line) still point at the right line of what the user pasted.
+	const expansion = expandMacros(sourceText)
+	const collector = new DiagnosticsCollector(expansion.text)
+	if (expansion.used.length > 0) {
+		collector.info(
+			`Expanded ${expansion.used.length} macro${expansion.used.length === 1 ? "" : "s"}: ${expansion.used.map((m) => "\\" + m).join(", ")}.`,
+			{ line: expansion.definitions[0]?.line ?? 1, column: 1, code: "macro-expanded" }
+		)
+	}
+	for (const p of expansion.problems) {
+		collector.warning(p.message, { line: p.line, column: p.column, code: "macro-problem" })
+	}
+	const doc = parseTikz(expansion.text, collector)
 	const ctx = new TransformContext(collector)
 
 	const components: ComponentSaveObject[] = []
@@ -77,12 +92,15 @@ export function transformTikz(sourceText: string): ImportResult {
 	}
 
 	const hasErrors = collector.hasErrors()
+	const settings = ctx.designerSettings()
 	return {
 		format: "tikz",
 		success: components.length > 0 && !hasErrors ? true : components.length > 0,
 		components,
 		diagnostics: collector.all(),
 		sourceText,
+		// Only set when the source chose any: applying them replaces the Designer's settings.
+		...(settings ? { tikzSettings: settings } : {}),
 	}
 }
 
@@ -182,8 +200,12 @@ class TransformContext {
 		// preference order until one resolves. CircuiTikZ keys are case-sensitive: lowercase
 		// `l`, `v` and `i` are the label, voltage and current annotations, never a component.
 		if (ANNOTATION_KEYS.has(name)) return undefined
-		const aliases = CIRCUITIKZ_ALIASES[name.toLowerCase()]
+		let aliases = CIRCUITIKZ_ALIASES[name.toLowerCase()]
 		if (aliases) {
+			// A global style (\ctikzset{resistor=european}, \begin{circuitikz}[european], ...) moves
+			// the candidates of that style to the front.
+			const pref = this.preferredStyle(name)
+			if (pref) aliases = [...aliases].sort((a, b) => Number(b.startsWith(pref + " ")) - Number(a.startsWith(pref + " ")))
 			for (const candidate of aliases) {
 				const hit = this.symbolsByTikzName.get(candidate) ?? this.symbolsByTikzName.get(candidate.toLowerCase())
 				if (hit) return hit
@@ -206,28 +228,228 @@ class TransformContext {
 	 * places. The maths mirrors NodeComponent.getTransformMatrix: pin offsets are relative to the
 	 * variant's reference point and rotate by -rotationDeg in the y-down pixel frame.
 	 */
-	rememberSymbolAnchors(name: string, pos: { x: number; y: number }, symbol: ComponentSymbol, rotationDeg = 0): void {
-		const variant = symbol.getVariant([]) ?? symbol._mapping?.values().next().value
-		if (!variant) return
+	rememberSymbolAnchors(
+		name: string,
+		pos: { x: number; y: number },
+		symbol: ComponentSymbol,
+		rotationDeg = 0,
+		scale = 1
+	): void {
+		const offsets = symbolAnchorOffsets(symbol, rotationDeg, scale)
+		if (!offsets) return
 		const anchors = new Map<string, { x: number; y: number }>()
-		const place = (dx: number, dy: number) => {
-			const [rx, ry] = rotateYDown(dx, dy, rotationDeg)
-			return { x: pos.x + rx, y: pos.y + ry }
-		}
-		const box = variant.viewBox
-		if (box) {
-			const l = box.x - variant.mid.x
-			const r = box.x + box.w - variant.mid.x
-			const t = box.y - variant.mid.y
-			const b = box.y + box.h - variant.mid.y
-			for (const [key, [dx, dy]] of Object.entries(compassOffsets(l, r, t, b))) anchors.set(key, place(dx, dy))
-		}
-		// Pins last, so a symbol's own pin named e.g. "north" wins over the box anchor.
-		for (const pin of variant.pins ?? []) {
-			if (pin.name && pin.point) anchors.set(pin.name, place(pin.point.x, pin.point.y))
-		}
-		anchors.set("center", { ...pos })
+		for (const [key, o] of offsets) anchors.set(key, { x: pos.x + o.x, y: pos.y + o.y })
 		this.namedAnchors.set(name, anchors)
+	}
+
+	// ------------- Transformations (scale, shift, rotate, x/y units) ---------------------- //
+
+	/**
+	 * Current coordinate transformation, innermost last. Each entry maps TikZ canvas coordinates
+	 * (px, y up) to the picture's: environment options, then each enclosing scope, then the
+	 * statement's own options. `transformShape` says whether symbols are scaled/rotated too.
+	 */
+	private readonly transformStack: { m: Affine; transformShape: boolean }[] = [
+		{ m: IDENTITY, transformShape: false },
+	]
+
+	/**
+	 * Push the transformations in `entries` (applied left to right, as TikZ does). Returns the
+	 * option keys it used so callers can keep them out of "not imported" reports. Always pair
+	 * with {@link popTransform}.
+	 */
+	pushTransform(
+		entries: TikzOption[] | undefined,
+		where: { line: number; column: number },
+		opts: { rotate: boolean; scale: boolean } = { rotate: true, scale: true }
+	): Set<string> {
+		const top = this.transformStack[this.transformStack.length - 1]
+		let m = top.m
+		let transformShape = top.transformShape
+		const used = new Set<string>()
+		for (const e of entries ?? []) {
+			const key = e.key.trim()
+			const value = e.value?.trim()
+			let t: Affine | undefined
+			if (key === "transform shape") {
+				transformShape = true
+				used.add(key)
+				continue
+			}
+			if (key === "transform canvas") {
+				this.collector.info("'transform canvas' isn't supported - its transformations were ignored.", {
+					...where,
+					code: "transform-canvas",
+				})
+				used.add(key)
+				continue
+			}
+			if (!value) continue
+			if (opts.scale && (key === "scale" || key === "xscale" || key === "yscale")) {
+				const s = parseFloat(value)
+				if (!Number.isFinite(s)) continue
+				t = key === "scale" ? scaleAffine(s, s) : key === "xscale" ? scaleAffine(s, 1) : scaleAffine(1, s)
+			} else if (opts.scale && (key === "x" || key === "y")) {
+				// `x=5mm` sets the length of the x unit vector (the default is 1cm).
+				const px = dimensionToPx(value, "cm")
+				if (px === undefined) continue
+				const s = px / CM_TO_PX
+				t = key === "x" ? scaleAffine(s, 1) : scaleAffine(1, s)
+			} else if (key === "xshift" || key === "yshift") {
+				const px = dimensionToPx(value, "pt")
+				if (px === undefined) continue
+				t = key === "xshift" ? translateAffine(px, 0) : translateAffine(0, px)
+			} else if (key === "shift") {
+				const v = parseShiftVector(value)
+				if (!v) {
+					this.collector.info(`Couldn't read shift=${value} - only shift={(x,y)} is supported here.`, {
+						...where,
+						code: "transform-shift",
+					})
+					used.add(key)
+					continue
+				}
+				t = translateAffine(v.x, v.y)
+			} else if (opts.rotate && key === "rotate") {
+				const deg = parseFloat(value)
+				if (!Number.isFinite(deg)) continue
+				t = rotateAffine(deg)
+			} else {
+				continue
+			}
+			m = composeAffine(m, t)
+			used.add(key)
+		}
+		this.transformStack.push({ m, transformShape })
+		return used
+	}
+
+	popTransform(): void {
+		if (this.transformStack.length > 1) this.transformStack.pop()
+	}
+
+	/** Map a TikZ canvas point (px, y up) through the current transformation into Designer px (y down). */
+	toDesigner(x: number, yUp: number): { x: number; y: number } {
+		const p = applyAffine(this.currentTransform(), x, yUp)
+		return { x: p.x, y: -p.y }
+	}
+
+	/** Like {@link toDesigner} for a displacement (`++(1,0)`): no translation. */
+	vectorToDesigner(dx: number, dyUp: number): { x: number; y: number } {
+		const m = this.currentTransform()
+		return { x: m.a * dx + m.c * dyUp, y: -(m.b * dx + m.d * dyUp) }
+	}
+
+	/** Uniform scale and rotation (TikZ degrees) that `transform shape` passes on to symbols. */
+	shapeTransform(): { scale: number; rotation: number } {
+		const top = this.transformStack[this.transformStack.length - 1]
+		if (!top.transformShape) return { scale: 1, rotation: 0 }
+		const m = top.m
+		return { scale: Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)), rotation: (Math.atan2(m.b, m.a) * 180) / Math.PI }
+	}
+
+	private currentTransform(): Affine {
+		return this.transformStack[this.transformStack.length - 1].m
+	}
+
+	// ------------- Global CircuiTikZ style settings ---------------------------------------- //
+
+	/** Symbol style chosen with \ctikzset or environment options, e.g. european resistors. */
+	private readonly stylePrefs: Partial<Record<StyleFamily, string>> = {}
+	/** Designer environment settings (voltage style, direction convention, label alignment). */
+	private readonly settings: Partial<Record<"voltages" | "voltageConvention" | "labelOrientation", string>> = {}
+
+	/**
+	 * Apply one global setting (`european`, `resistor=american`, `voltage dir=RP`, ...). Returns a
+	 * short description of what it changed, or undefined when it isn't a setting I know.
+	 */
+	applyGlobalOption(key: string, value: string | undefined): string | undefined {
+		const k = key.trim().toLowerCase()
+		const v = value?.trim().toLowerCase()
+		const style = (family: StyleFamily, s: string) => {
+			this.stylePrefs[family] = s
+			return `${s} ${family}s`
+		}
+		// Presets set several families at once, as CircuiTikZ's own styles do.
+		if (!v && (k === "american" || k === "european")) {
+			style("resistor", k)
+			style("inductor", k)
+			style("voltage source", k)
+			style("current source", k)
+			this.settings.voltages = k
+			return `${k} style (resistors, inductors, sources, voltages)`
+		}
+		// `american resistors`, `cute inductors`, `full diodes`, `european voltages`, ...
+		const plural = !v ? /^(american|european|cute|full|empty|straight|raised)\s+(resistors|inductors|diodes|voltages|currents)$/.exec(k) : null
+		if (plural) {
+			const [, s, what] = plural
+			if (what === "resistors" && (s === "american" || s === "european")) return style("resistor", s)
+			if (what === "inductors" && (s === "american" || s === "european" || s === "cute")) return style("inductor", s)
+			if (what === "diodes" && (s === "full" || s === "empty")) return style("diode", s)
+			if (what === "voltages") {
+				if (s === "american" || s === "european") style("voltage source", s)
+				if (s === "american" || s === "european" || s === "straight" || s === "raised") {
+					this.settings.voltages = s
+					return `${s} voltages`
+				}
+			}
+			if (what === "currents" && (s === "american" || s === "european")) return style("current source", s)
+			return undefined
+		}
+		if (!v) return undefined
+		const family = (
+			{
+				resistor: "resistor",
+				"resistors/style": "resistor",
+				inductor: "inductor",
+				"inductors/style": "inductor",
+				diode: "diode",
+				"diodes/style": "diode",
+			} as Record<string, StyleFamily>
+		)[k]
+		if (family) {
+			const allowed: Record<StyleFamily, string[]> = {
+				resistor: ["american", "european"],
+				inductor: ["american", "european", "cute"],
+				diode: ["full", "empty"],
+				"voltage source": ["american", "european"],
+				"current source": ["american", "european"],
+			}
+			return allowed[family].includes(v) ? style(family, v) : undefined
+		}
+		if (k === "voltage dir" || k === "voltage/dir") {
+			const conv = ({ old: "old", noold: "noold", nold: "noold", rp: "RP", ef: "EF" } as Record<string, string>)[v]
+			if (!conv) return undefined
+			this.settings.voltageConvention = conv
+			return `voltage dir=${conv}`
+		}
+		if (k === "label/align") {
+			if (v !== "smart" && v !== "rotate" && v !== "straight") return undefined
+			this.settings.labelOrientation = v
+			return `label/align=${v}`
+		}
+		if (k === "voltage" || k === "voltages") {
+			if (v !== "american" && v !== "european" && v !== "straight" && v !== "raised") return undefined
+			if (v === "american" || v === "european") style("voltage source", v)
+			this.settings.voltages = v
+			return `${v} voltages`
+		}
+		if (k === "current" || k === "currents") {
+			if (v !== "american" && v !== "european") return undefined
+			return style("current source", v)
+		}
+		return undefined
+	}
+
+	/** The style family an alias belongs to, so `R` can pick the european resistor when asked. */
+	preferredStyle(alias: string): string | undefined {
+		const family = ALIAS_STYLE_FAMILY[alias.toLowerCase()]
+		return family ? this.stylePrefs[family] : undefined
+	}
+
+	/** Settings for the Designer's environment panel, or undefined when the source set none. */
+	designerSettings(): Record<string, string> | undefined {
+		return Object.keys(this.settings).length > 0 ? { ...this.settings } : undefined
 	}
 
 	/** Remember the compass anchors of a named text box (a rectangle centred on `pos`). */
@@ -298,28 +520,341 @@ function compassOffsets(l: number, r: number, t: number, b: number): Record<stri
 	}
 }
 
+/**
+ * Anchor offsets of a symbol placed at the origin (Designer px, y down): its compass anchors plus
+ * its pins, rotated by `rotationDeg` (TikZ sense) and scaled. The maths mirrors
+ * NodeComponent.getTransformMatrix: offsets are relative to the variant's reference point.
+ */
+function symbolAnchorOffsets(
+	symbol: ComponentSymbol,
+	rotationDeg = 0,
+	scale = 1
+): Map<string, { x: number; y: number }> | undefined {
+	const variant = symbol.getVariant([]) ?? symbol._mapping?.values().next().value
+	if (!variant) return undefined
+	const offsets = new Map<string, { x: number; y: number }>()
+	const place = (dx: number, dy: number) => {
+		const [rx, ry] = rotateYDown(dx * scale, dy * scale, rotationDeg)
+		return { x: rx, y: ry }
+	}
+	const box = variant.viewBox
+	if (box) {
+		const l = box.x - variant.mid.x
+		const r = box.x + box.w - variant.mid.x
+		const t = box.y - variant.mid.y
+		const b = box.y + box.h - variant.mid.y
+		for (const [key, [dx, dy]] of Object.entries(compassOffsets(l, r, t, b))) offsets.set(key, place(dx, dy))
+	}
+	// Pins last, so a symbol's own pin named e.g. "north" wins over the box anchor.
+	for (const pin of variant.pins ?? []) {
+		if (pin.name && pin.point) offsets.set(pin.name, place(pin.point.x, pin.point.y))
+	}
+	offsets.set("center", { x: 0, y: 0 })
+	return offsets
+}
+
+/** Compass anchor offsets of a box of `size` centred on the origin (y down). */
+function boxAnchorOffsets(size: { x: number; y: number }): Map<string, { x: number; y: number }> {
+	const offsets = new Map<string, { x: number; y: number }>()
+	for (const [key, [dx, dy]] of Object.entries(compassOffsets(-size.x / 2, size.x / 2, -size.y / 2, size.y / 2))) {
+		offsets.set(key, { x: dx, y: dy })
+	}
+	offsets.set("center", { x: 0, y: 0 })
+	return offsets
+}
+
+// ------------- Node placement (`right`, `above left=2mm`, `anchor=west`) ----------------- //
+
+/** TikZ placement keys and the anchor each one puts on the node's position. */
+const PLACEMENT_ANCHORS: Record<string, string> = {
+	right: "west",
+	left: "east",
+	above: "south",
+	below: "north",
+	"above right": "south west",
+	"above left": "south east",
+	"below right": "north west",
+	"below left": "north east",
+}
+/** Direction (x right, y down) each placement key shifts the node when it has a distance. */
+const PLACEMENT_DIRECTIONS: Record<string, [number, number]> = {
+	right: [1, 0],
+	left: [-1, 0],
+	above: [0, -1],
+	below: [0, 1],
+	"above right": [1, -1],
+	"above left": [-1, -1],
+	"below right": [1, 1],
+	"below left": [-1, 1],
+}
+
+interface Placement {
+	anchor?: string
+	/** Extra shift in Designer px (y down) from `right=2mm`, `xshift=..`, `yshift=..`. */
+	shift: { x: number; y: number }
+	/** Option keys used, so they don't show up as "not imported". */
+	keys: Set<string>
+}
+
+/** Read `anchor=`, the placement keys and node-level shifts from a node's options. */
+function placementFromOptions(
+	entries: TikzOption[] | undefined,
+	ctx: TransformContext | undefined,
+	where: { line: number; column: number }
+): Placement {
+	const placement: Placement = { shift: { x: 0, y: 0 }, keys: new Set() }
+	for (const e of entries ?? []) {
+		const key = e.key.trim().toLowerCase()
+		const value = e.value?.trim()
+		if (key === "anchor" && value) {
+			placement.anchor = value
+			placement.keys.add(e.key)
+		} else if (key in PLACEMENT_ANCHORS) {
+			placement.keys.add(e.key)
+			if (value && /\bof\b/.test(value)) {
+				ctx?.collector.info(
+					`'${e.key}=${value}' needs the positioning library, which the importer doesn't support - placed the node at its own position instead.`,
+					{ ...where, code: "transform-positioning" }
+				)
+				continue
+			}
+			placement.anchor = PLACEMENT_ANCHORS[key]
+			if (value) {
+				const d = dimensionToPx(value, "pt")
+				if (d !== undefined) {
+					const [dx, dy] = PLACEMENT_DIRECTIONS[key]
+					placement.shift.x += dx * d
+					placement.shift.y += dy * d
+				}
+			}
+		} else if ((key === "xshift" || key === "yshift") && value) {
+			const d = dimensionToPx(value, "pt")
+			if (d === undefined) continue
+			if (key === "xshift") placement.shift.x += d
+			else placement.shift.y -= d
+			placement.keys.add(e.key)
+		} else if (key === "shift" && value) {
+			const v = parseShiftVector(value)
+			if (!v) continue
+			placement.shift.x += v.x
+			placement.shift.y -= v.y
+			placement.keys.add(e.key)
+		}
+	}
+	return placement
+}
+
+/**
+ * Where a node's centre goes so that its `anchor` lands on `point`. Unknown anchors keep the node
+ * centred, with a warning that lists the anchors it does have.
+ */
+function placeNode(
+	point: { x: number; y: number },
+	placement: Placement,
+	offsets: Map<string, { x: number; y: number }> | undefined,
+	ctx: TransformContext,
+	where: { line: number; column: number }
+): { x: number; y: number } {
+	const target = { x: point.x + placement.shift.x, y: point.y + placement.shift.y }
+	if (!placement.anchor || !offsets) return target
+	const anchor = normaliseAnchor(placement.anchor)
+	const squash = (k: string) => k.replace(/\s+/g, "").toLowerCase()
+	const offset = offsets.get(anchor) ?? [...offsets.entries()].find(([k]) => squash(k) === squash(anchor))?.[1]
+	if (!offset) {
+		const known = [...offsets.keys()].filter((k) => k !== "center").slice(0, 16).join(", ")
+		ctx.collector.warning(`This node has no anchor '${placement.anchor}' - centred it on its position instead.`, {
+			...where,
+			code: "transform-unknown-anchor",
+			suggestion: `Anchors it has: ${known}.`,
+		})
+		return target
+	}
+	return { x: target.x - offset.x, y: target.y - offset.y }
+}
+
+/** `base`/`mid` anchors sit on the text line; a box has none, so use the nearest compass anchor. */
+function normaliseAnchor(anchor: string): string {
+	const a = anchor.trim().toLowerCase().replace(/\s+/g, " ")
+	const map: Record<string, string> = {
+		base: "south",
+		"base west": "south west",
+		"base east": "south east",
+		mid: "center",
+		"mid west": "west",
+		"mid east": "east",
+		centre: "center",
+	}
+	return map[a] ?? anchor.trim()
+}
+
+// ------------- Affine maths for scale / shift / rotate ------------------------------------ //
+
+/** x' = a·x + c·y + e, y' = b·x + d·y + f, in px with y up (TikZ's orientation). */
+interface Affine {
+	a: number
+	b: number
+	c: number
+	d: number
+	e: number
+	f: number
+}
+
+const IDENTITY: Affine = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
+
+function scaleAffine(sx: number, sy: number): Affine {
+	return { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 }
+}
+
+function translateAffine(tx: number, ty: number): Affine {
+	return { a: 1, b: 0, c: 0, d: 1, e: tx, f: ty }
+}
+
+function rotateAffine(deg: number): Affine {
+	const r = (deg * Math.PI) / 180
+	return { a: Math.cos(r), b: Math.sin(r), c: -Math.sin(r), d: Math.cos(r), e: 0, f: 0 }
+}
+
+/** `outer ∘ inner`: apply `inner` first. TikZ adds each new transformation on the inside. */
+function composeAffine(outer: Affine, inner: Affine): Affine {
+	return {
+		a: outer.a * inner.a + outer.c * inner.b,
+		b: outer.b * inner.a + outer.d * inner.b,
+		c: outer.a * inner.c + outer.c * inner.d,
+		d: outer.b * inner.c + outer.d * inner.d,
+		e: outer.a * inner.e + outer.c * inner.f + outer.e,
+		f: outer.b * inner.e + outer.d * inner.f + outer.f,
+	}
+}
+
+function applyAffine(m: Affine, x: number, y: number): { x: number; y: number } {
+	return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f }
+}
+
+/** A TeX dimension such as `2mm`, `-1.5cm`, `3pt`, or a bare number in `defaultUnit`, as px. */
+function dimensionToPx(value: string, defaultUnit: string): number | undefined {
+	const m = /^\s*\{?\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*(cm|mm|in|pt|em|ex|px)?\s*\}?\s*$/.exec(value)
+	if (!m) return undefined
+	return toPixels(parseFloat(m[1]), m[2] ?? defaultUnit)
+}
+
+/** `{(1,2)}`, `(1cm,-3mm)` → px, y up. Bare numbers are centimetres, as in a TikZ coordinate. */
+function parseShiftVector(value: string): { x: number; y: number } | undefined {
+	const m = /^\s*\{?\s*\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)\s*\}?\s*$/.exec(value)
+	if (!m) return undefined
+	const x = dimensionToPx(m[1], "cm")
+	const y = dimensionToPx(m[2], "cm")
+	return x === undefined || y === undefined ? undefined : { x, y }
+}
+
+// ------------- Global style families --------------------------------------------------- //
+
+type StyleFamily = "resistor" | "inductor" | "diode" | "voltage source" | "current source"
+
+/** Which family each short alias belongs to (`R` follows `\ctikzset{resistor=...}`, ...). */
+const ALIAS_STYLE_FAMILY: Record<string, StyleFamily> = {
+	r: "resistor",
+	vr: "resistor",
+	l: "inductor",
+	vl: "inductor",
+	d: "diode",
+	led: "diode",
+	zd: "diode",
+	zzd: "diode",
+	sd: "diode",
+	td: "diode",
+	pd: "diode",
+	tvsd: "diode",
+	sr: "diode",
+	v: "voltage source",
+	i: "current source",
+}
+
+// ------------- Wire end markers (poles) ------------------------------------------------ //
+
+/** CircuiTikZ pole shorthands, as in `to[R, *-o]`. Keys match PathSymbolComponent's poleChoices. */
+const POLE_SHORTHANDS: Record<string, string> = {
+	"*": "circ",
+	o: "ocirc",
+	d: "diamondpole",
+	od: "odiamondpole",
+	s: "squarepole",
+	os: "osquarepole",
+}
+const POLE_KEY = /^(\*|o|d|od|s|os)?-(\*|o|d|od|s|os)?$/
+
+/** Find a pole option (`*-o`, `-*`, `o-`, ...) among a to[...] clause's options. */
+function polesFromOptions(entries: TikzOption[] | undefined): { start?: string; end?: string; key: string } | undefined {
+	for (const e of entries ?? []) {
+		if (e.value) continue
+		const m = POLE_KEY.exec(e.key.trim())
+		if (!m || (!m[1] && !m[2])) continue
+		return { start: m[1] ? POLE_SHORTHANDS[m[1]] : undefined, end: m[2] ? POLE_SHORTHANDS[m[2]] : undefined, key: e.key }
+	}
+	return undefined
+}
+
 // ===================================================================================== //
 // Statement dispatch
 // ===================================================================================== //
 
 function transformStatement(stmt: TikzStatement, ctx: TransformContext): ComponentSaveObject[] | null {
 	switch (stmt.kind) {
-		case "draw":
-			return transformDraw(stmt, ctx)
+		case "draw": {
+			// \draw[scale=2, shift={(1,0)}] transforms the path's own coordinates.
+			ctx.pushTransform(stmt.options?.entries, stmt)
+			try {
+				return transformDraw(stmt, ctx)
+			} finally {
+				ctx.popTransform()
+			}
+		}
 		case "node":
 			return transformNode(stmt, ctx)
-		// Environment-level statements were hoisted by the parser already.
-		case "begin-tikzpicture":
+		// \begin{circuitikz}[scale=2, european] and \begin{scope}[shift={(3,0)}]: their
+		// transformations apply to everything up to the matching \end, and the picture's style
+		// options (european, american voltages, ...) apply globally.
+		case "begin-tikzpicture": {
+			const used = ctx.pushTransform(stmt.options?.entries, stmt)
+			const applied: string[] = []
+			for (const opt of stmt.options?.entries ?? []) {
+				if (used.has(opt.key)) continue
+				const done = ctx.applyGlobalOption(opt.key, opt.value)
+				if (done) applied.push(done)
+			}
+			if (applied.length > 0) {
+				ctx.collector.info(`Applied the picture's style options: ${applied.join(", ")}.`, {
+					line: stmt.line,
+					column: stmt.column,
+					code: "applied-style",
+				})
+			}
+			return null
+		}
+		case "begin-scope":
+			ctx.pushTransform(stmt.options?.entries, stmt)
+			return null
 		case "end-tikzpicture":
+		case "end-scope":
+			ctx.popTransform()
 			return null
 		case "ctikzset": {
-			// \ctikzset entries are parsed but global settings can't be applied to individual
-			// components. Emit an info diagnostic for each so the user knows they weren't silently lost.
+			// Settings the Designer has an equivalent for (resistor/inductor/diode style, voltage
+			// style and direction, label alignment) are applied; the rest are listed so the user
+			// knows they weren't silently lost.
 			const csStmt = stmt as CtikzsetStatement
 			for (const opt of csStmt.options.entries) {
 				const val = opt.value ? `=${opt.value}` : ""
+				const done = ctx.applyGlobalOption(opt.key, opt.value)
+				if (done) {
+					ctx.collector.info(`Applied \\ctikzset option "${opt.key}${val}" (${done}).`, {
+						line: stmt.line,
+						column: stmt.column,
+						code: "applied-ctikzset",
+					})
+					continue
+				}
 				ctx.collector.info(
-					`\\ctikzset option "${opt.key}${val}" was not imported - global CircuiTikZ settings are not yet supported.`,
+					`\\ctikzset option "${opt.key}${val}" was not imported - the Designer has no equivalent setting.`,
 					{ line: stmt.line, column: stmt.column, code: "unsupported-ctikzset" }
 				)
 			}
@@ -480,10 +1015,27 @@ function transformDraw(stmt: DrawStatement, ctx: TransformContext): ComponentSav
 			topLevelApplied = true
 		}
 
+		// End markers: `to[R, *-o]` puts a dot at the start and an open circle at the end.
+		const poles = polesFromOptions(c.toOptions?.entries)
+
 		if (symbolHit) {
 			flushWire(i)
 			flushSpline(i)
-			produced.push(buildPathSymbolSave(symbolHit, resolved.points[i], resolved.points[i + 1], stmt, ctx))
+			produced.push(buildPathSymbolSave(symbolHit, resolved.points[i], resolved.points[i + 1], stmt, ctx, poles))
+			continue
+		}
+
+		// `to[short, -o]` (or just `to[-o]`) is a wire with end markers: the Designer's short
+		// (or open) component carries poles, a plain wire doesn't.
+		if (poles) {
+			flushWire(i)
+			flushSpline(i)
+			const isOpen = c.toOptions?.entries.some((e) => e.key.trim().toLowerCase() === "open")
+			produced.push({
+				type: isOpen ? "open" : "short",
+				points: [resolved.points[i], resolved.points[i + 1]],
+				poles: { start: poles.start, end: poles.end },
+			} as unknown as ComponentSaveObject)
 			continue
 		}
 
@@ -581,11 +1133,12 @@ function resolvePathElements(elements: TikzPathElement[], ctx: TransformContext,
 		switch (el.kind) {
 			case "coord": {
 				const last = points[points.length - 1]
-				const abs = coordToAbsolute(el.coord, ctx, last, el.line)
+				const isRelative = el.relative && !!last && el.coord.kind !== "named" && el.coord.kind !== "intersection"
+				const abs = coordToAbsolute(el.coord, ctx, last, el.line, isRelative)
 				if (!abs) break
 				// Apply ++ relative semantics.
 				let p = abs
-				if (el.relative && last) p = { x: last.x + abs.x, y: last.y + abs.y }
+				if (isRelative) p = { x: last.x + abs.x, y: last.y + abs.y }
 				points.push(p)
 				if (pendingConn && points.length > 1) {
 					connectors.push(pendingConn)
@@ -761,6 +1314,7 @@ function firstUnrecognisedComponentKey(entries: TikzOption[]): string | null {
 	for (const e of entries) {
 		const k = e.key.trim()
 		if (!k) continue
+		if (!e.value && POLE_KEY.test(k)) continue
 		if (NON_COMPONENT_TO_KEYS.has(k.toLowerCase())) {
 			// short/open are explicit wires - a deliberate wire, never flag the whole clause.
 			if (k.toLowerCase() === "short" || k.toLowerCase() === "open") return null
@@ -1039,10 +1593,12 @@ function buildPathSymbolSave(
 	start: { x: number; y: number },
 	end: { x: number; y: number },
 	stmt: DrawStatement,
-	ctx: TransformContext
+	ctx: TransformContext,
+	poles?: { start?: string; end?: string; key: string }
 ): ComponentSaveObject {
 	// Track which option keys have been consumed so we can report the rest.
 	const consumed = new Set<string>()
+	if (poles) consumed.add(poles.key)
 
 	// The symbol's own key is always consumed (e.g. "R" in `to[R=1k]`).
 	consumed.add(hit.matchedKey)
@@ -1117,6 +1673,7 @@ function buildPathSymbolSave(
 	if (current) save.current = current
 	if (stroke) save.stroke = stroke
 	if (fill) save.fill = fill
+	if (poles) save.poles = { start: poles.start, end: poles.end }
 
 	// Report any options that weren't consumed by any of the above extractors.
 	reportUnconsumedOptions(hit.options, consumed, ctx, stmt.line, stmt.column)
@@ -1193,19 +1750,24 @@ function transformNode(stmt: NodeStatement, ctx: TransformContext): ComponentSav
 				consumed.add(hit.symbol.tikzName)
 			}
 
+			const shape = nodeShape(stmt.options.entries, ctx, consumed)
+			const placement = placementFromOptions(stmt.options.entries, ctx, stmt)
+			for (const k of placement.keys) consumed.add(k)
+			const offsets = symbolAnchorOffsets(hit.symbol, shape.rotation, shape.scale)
+			const at = placeNode(pos, placement, offsets, ctx, stmt)
+
 			const save: any = {
 				type: "node",
 				id: hit.symbol.tikzName,
-				position: pos,
+				position: at,
 			}
 			if (stmt.name) save.name = stmt.name
-			const rotation = numericOption(stmt.options.entries, "rotate") ?? numericOption(stmt.options.entries, "rotation")
-			if (rotation !== undefined) {
-				save.rotation = rotation
-				consumed.add("rotate")
-				consumed.add("rotation")
+			if (shape.rotation) save.rotation = shape.rotation
+			if (shape.scale !== 1) save.scale = { x: shape.scale, y: shape.scale }
+			if (stmt.name) {
+				ctx.rememberPoint(stmt.name, at)
+				ctx.rememberSymbolAnchors(stmt.name, at, hit.symbol, shape.rotation, shape.scale)
 			}
-			if (stmt.name) ctx.rememberSymbolAnchors(stmt.name, pos, hit.symbol, rotation ?? 0)
 			if (stmt.label && stmt.label.length > 0) {
 				save.label = { value: stripMathDelimiters(stmt.label) }
 			}
@@ -1233,8 +1795,11 @@ function transformNode(stmt: NodeStatement, ctx: TransformContext): ComponentSav
 	if (textContent.trim().length === 0 && stmt.options && stmt.options.entries.length > 0) {
 		const BOX_KEYS = new Set(["draw", "rectangle", "circle", "ellipse", "fill"])
 		const isDeliberateBox = stmt.options.entries.some((e) => BOX_KEYS.has(e.key.trim().toLowerCase()))
-		if (!isDeliberateBox) {
-			const key = stmt.options.entries[0]?.key?.trim() || "?"
+		// Placement and shifts (anchor=west, above, xshift=2mm) don't name a symbol.
+		const placementKeys = placementFromOptions(stmt.options.entries, undefined, stmt).keys
+		const symbolish = stmt.options.entries.filter((e) => !placementKeys.has(e.key))
+		if (!isDeliberateBox && symbolish.length > 0) {
+			const key = symbolish[0]?.key?.trim() || "?"
 			ctx.collector.warning(
 				`I don't recognise the node symbol '${key}' - importing it as an empty text box instead.`,
 				{
@@ -1248,14 +1813,17 @@ function transformNode(stmt: NodeStatement, ctx: TransformContext): ComponentSav
 		}
 	}
 
+	const size = { x: estimateTextWidthPx(textContent), y: 24 }
+	const at = placeNode(pos, placementFromOptions(stmt.options?.entries, ctx, stmt), boxAnchorOffsets(size), ctx, stmt)
 	const save: any = {
 		type: "rect",
-		position: pos,
-		size: { x: estimateTextWidthPx(textContent), y: 24 },
+		position: at,
+		size,
 	}
 	if (stmt.name) {
 		save.name = stmt.name
-		ctx.rememberBoxAnchors(stmt.name, pos, save.size)
+		ctx.rememberPoint(stmt.name, at)
+		ctx.rememberBoxAnchors(stmt.name, at, save.size)
 	}
 	if (textContent.length > 0) {
 		save.text = { text: textContent }
@@ -1263,6 +1831,32 @@ function transformNode(stmt: NodeStatement, ctx: TransformContext): ComponentSav
 	// A TikZ node only gets a border with `draw`; a plain `\node {text}` is just text.
 	if (!drawsBorder(stmt.options?.entries)) save.stroke = { opacity: 0 }
 	return [save as ComponentSaveObject]
+}
+
+/**
+ * Rotation and scale of a node symbol: its own `rotate` / `scale` options, plus the enclosing
+ * scale and rotation when `transform shape` is on.
+ */
+function nodeShape(entries: TikzOption[], ctx: TransformContext, consumed: Set<string>): { rotation: number; scale: number } {
+	const inherited = ctx.shapeTransform()
+	let rotation = inherited.rotation
+	let scale = inherited.scale
+	const own = numericOption(entries, "rotate") ?? numericOption(entries, "rotation")
+	if (own !== undefined) {
+		rotation += own
+		consumed.add("rotate")
+		consumed.add("rotation")
+	}
+	const s = numericOption(entries, "scale")
+	if (s !== undefined && s > 0) {
+		scale *= s
+		consumed.add("scale")
+	}
+	// Keep exported numbers tidy: 1e-15 from atan2 is 0.
+	rotation = Math.round(rotation * 1e6) / 1e6
+	scale = Math.round(scale * 1e6) / 1e6
+	if (!rotation) rotation = 0
+	return { rotation, scale }
 }
 
 /** True when a node's options ask TikZ to draw its border (`draw`, `draw=red`, ...). */
@@ -1282,12 +1876,16 @@ function buildEmbeddedNodeSave(
 	if (el.options) {
 		const hit = findSymbolInOptions(el.options.entries, ctx, true)
 		if (hit) {
-			const save: any = { type: "node", id: hit.symbol.tikzName, position: pos }
-			const rotation = numericOption(el.options.entries, "rotate") ?? numericOption(el.options.entries, "rotation")
-			if (rotation !== undefined) save.rotation = rotation
+			const shape = nodeShape(el.options.entries, ctx, new Set())
+			const offsets = symbolAnchorOffsets(hit.symbol, shape.rotation, shape.scale)
+			const at = placeNode(pos, placementFromOptions(el.options.entries, ctx, el), offsets, ctx, el)
+			const save: any = { type: "node", id: hit.symbol.tikzName, position: at }
+			if (shape.rotation) save.rotation = shape.rotation
+			if (shape.scale !== 1) save.scale = { x: shape.scale, y: shape.scale }
 			if (el.name) {
 				save.name = el.name
-				ctx.rememberSymbolAnchors(el.name, pos, hit.symbol, rotation ?? 0)
+				ctx.rememberPoint(el.name, at)
+				ctx.rememberSymbolAnchors(el.name, at, hit.symbol, shape.rotation, shape.scale)
 			}
 			if (el.label && el.label.length > 0) save.label = { value: el.label }
 			return save as ComponentSaveObject
@@ -1295,14 +1893,17 @@ function buildEmbeddedNodeSave(
 	}
 	// Fallback - a labelled rectangle.
 	const text = el.label ?? ""
+	const size = { x: estimateTextWidthPx(text), y: 24 }
+	const at = placeNode(pos, placementFromOptions(el.options?.entries, ctx, el), boxAnchorOffsets(size), ctx, el)
 	const save: any = {
 		type: "rect",
-		position: pos,
-		size: { x: estimateTextWidthPx(text), y: 24 },
+		position: at,
+		size,
 	}
 	if (el.name) {
 		save.name = el.name
-		ctx.rememberBoxAnchors(el.name, pos, save.size)
+		ctx.rememberPoint(el.name, at)
+		ctx.rememberBoxAnchors(el.name, at, save.size)
 	}
 	if (text.length > 0) save.text = { text }
 	if (!drawsBorder(el.options?.entries)) save.stroke = { opacity: 0 }
@@ -1324,13 +1925,16 @@ function coordToAbsolute(
 	coord: TikzCoordinate,
 	ctx: TransformContext,
 	_relativeOrigin: { x: number; y: number } | undefined,
-	fallbackLine: number
+	fallbackLine: number,
+	/** A `++(dx,dy)` displacement: scale and rotate it, but don't shift it. */
+	asVector = false
 ): { x: number; y: number } | undefined {
+	// Canvas coordinates go through the current scale / shift / rotate; named ones are already
+	// final positions, as in TikZ.
+	const canvas = (x: number, yUp: number) => (asVector ? ctx.vectorToDesigner(x, yUp) : ctx.toDesigner(x, yUp))
 	switch (coord.kind) {
 		case "xy": {
-			const x = toPixels(coord.x, coord.xUnit ?? "cm")
-			const y = -toPixels(coord.y, coord.yUnit ?? "cm")
-			return { x, y }
+			return canvas(toPixels(coord.x, coord.xUnit ?? "cm"), toPixels(coord.y, coord.yUnit ?? "cm"))
 		}
 		case "named": {
 			const p = ctx.resolveReference(coord.name, coord.anchor, { line: coord.line || fallbackLine, column: coord.column })
@@ -1346,7 +1950,7 @@ function coordToAbsolute(
 		case "polar": {
 			const theta = (coord.angle * Math.PI) / 180
 			const r = toPixels(coord.radius, coord.radiusUnit ?? "cm")
-			return { x: Math.cos(theta) * r, y: -Math.sin(theta) * r }
+			return canvas(Math.cos(theta) * r, Math.sin(theta) * r)
 		}
 		case "intersection": {
 			// TikZ's `(A |- B)` / `(A -| B)` shorthand: take x from one named point and y
