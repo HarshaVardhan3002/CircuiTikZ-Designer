@@ -5,11 +5,12 @@
  * we never crash, never error, and recover diagnostically when the source is bent.
  */
 
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import path from "node:path"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const rootSrc = path.resolve(here, "../../src/scripts")
+// A file URL, not an OS path: on Windows, import() rejects a drive path such as C: as an unknown URL scheme.
+const rootSrc = pathToFileURL(path.resolve(here, "../../src/scripts")).href
 const { tokenizeTikz } = await import(`${rootSrc}/import/tikzLexer.ts`)
 const { DiagnosticsCollector } = await import(`${rootSrc}/import/diagnostics.ts`)
 const { parseTikz } = await import(`${rootSrc}/import/tikzParser.ts`)

@@ -19,11 +19,12 @@
 // Node. `tikzLexer` has no runtime deps; `tikzParser` only imports from `internal` - but only
 // the *type* of DiagnosticsCollector + tikzLexer output. We stub-import from a narrow shim.
 
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import path from "node:path"
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const rootSrc = path.resolve(here, "../../src/scripts")
+// A file URL, not an OS path: on Windows, import() rejects a drive path such as C: as an unknown URL scheme.
+const rootSrc = pathToFileURL(path.resolve(here, "../../src/scripts")).href
 
 // Node strips TS at import time when the extension is .ts; our files are .ts so this works.
 const { tokenizeTikz } = await import(`${rootSrc}/import/tikzLexer.ts`)

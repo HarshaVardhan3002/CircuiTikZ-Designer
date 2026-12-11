@@ -39,6 +39,9 @@
 		"test": "npm run test:import && npm run test:spline && npm run test:spline-stress && npm run test:spline-edit && npm run test:vision"
 	},
 	"browserslist": "> 0.5%, last 2 versions, not dead",
+	"overrides": {
+		"@electron/node-gyp": "10.2.0-electron.1"
+	},
 	"dependencies": {
 		"@fontsource/inter-tight": "^5.2.7",
 		"@fontsource/jetbrains-mono": "^5.2.8",
