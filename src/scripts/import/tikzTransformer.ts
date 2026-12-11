@@ -99,6 +99,9 @@ export function transformTikz(sourceText: string): ImportResult {
  * Each entry lists candidate long-names in preference order - if the first isn't available (some
  * bundles ship only one style), the next is tried. Lowercase keys; lookup lowercases the input.
  */
+/** Lowercase CircuiTikZ annotation keys that must not resolve through the alias table. */
+const ANNOTATION_KEYS = new Set<string>(["l", "v", "i"])
+
 export const CIRCUITIKZ_ALIASES: Record<string, string[]> = {
 	// Passives
 	r: ["american resistor", "european resistor", "generic"],
@@ -148,6 +151,11 @@ class TransformContext {
 	private readonly symbolsByTikzName: Map<string, ComponentSymbol> = new Map()
 	/** Resolved named points (`\coordinate (p) at (0,0)` or `\node (M1) at (...)`). */
 	private readonly namedPoints: Map<string, { x: number; y: number }> = new Map()
+	/**
+	 * Anchors of named nodes, in absolute Designer pixels: the symbol's pins (`out`, `-`, `B`,
+	 * `pin 15`, ...) plus the compass anchors of its bounding box (`north`, `south west`, ...).
+	 */
+	private readonly namedAnchors: Map<string, Map<string, { x: number; y: number }>> = new Map()
 
 	constructor(public readonly collector: DiagnosticsCollector) {
 		this.symbols = MainController.instance?.symbols ?? []
@@ -171,7 +179,9 @@ class TransformContext {
 			this.symbolsByTikzName.get(name.toLowerCase())
 		if (direct) return direct
 		// 2. CircuiTikZ short-form aliases (R, V, L, C, D, ...). Try each candidate long-name in
-		// preference order until one resolves.
+		// preference order until one resolves. CircuiTikZ keys are case-sensitive: lowercase
+		// `l`, `v` and `i` are the label, voltage and current annotations, never a component.
+		if (ANNOTATION_KEYS.has(name)) return undefined
 		const aliases = CIRCUITIKZ_ALIASES[name.toLowerCase()]
 		if (aliases) {
 			for (const candidate of aliases) {
@@ -188,6 +198,103 @@ class TransformContext {
 
 	lookupPoint(name: string): { x: number; y: number } | undefined {
 		return this.namedPoints.get(name)
+	}
+
+	/**
+	 * Remember the anchors of a named node symbol placed at `pos` with `rotationDeg` (TikZ sense,
+	 * counter-clockwise). Pins come from the symbol's default variant, which is the one the import
+	 * places. The maths mirrors NodeComponent.getTransformMatrix: pin offsets are relative to the
+	 * variant's reference point and rotate by -rotationDeg in the y-down pixel frame.
+	 */
+	rememberSymbolAnchors(name: string, pos: { x: number; y: number }, symbol: ComponentSymbol, rotationDeg = 0): void {
+		const variant = symbol.getVariant([]) ?? symbol._mapping?.values().next().value
+		if (!variant) return
+		const anchors = new Map<string, { x: number; y: number }>()
+		const place = (dx: number, dy: number) => {
+			const [rx, ry] = rotateYDown(dx, dy, rotationDeg)
+			return { x: pos.x + rx, y: pos.y + ry }
+		}
+		const box = variant.viewBox
+		if (box) {
+			const l = box.x - variant.mid.x
+			const r = box.x + box.w - variant.mid.x
+			const t = box.y - variant.mid.y
+			const b = box.y + box.h - variant.mid.y
+			for (const [key, [dx, dy]] of Object.entries(compassOffsets(l, r, t, b))) anchors.set(key, place(dx, dy))
+		}
+		// Pins last, so a symbol's own pin named e.g. "north" wins over the box anchor.
+		for (const pin of variant.pins ?? []) {
+			if (pin.name && pin.point) anchors.set(pin.name, place(pin.point.x, pin.point.y))
+		}
+		anchors.set("center", { ...pos })
+		this.namedAnchors.set(name, anchors)
+	}
+
+	/** Remember the compass anchors of a named text box (a rectangle centred on `pos`). */
+	rememberBoxAnchors(name: string, pos: { x: number; y: number }, size: { x: number; y: number }): void {
+		const anchors = new Map<string, { x: number; y: number }>()
+		for (const [key, [dx, dy]] of Object.entries(compassOffsets(-size.x / 2, size.x / 2, -size.y / 2, size.y / 2))) {
+			anchors.set(key, { x: pos.x + dx, y: pos.y + dy })
+		}
+		anchors.set("center", { ...pos })
+		this.namedAnchors.set(name, anchors)
+	}
+
+	/**
+	 * Resolve `(name)` or `(name.anchor)`. Unknown anchors fall back to the node's position with a
+	 * warning, so the path still imports and the user sees why it may be off.
+	 */
+	resolveReference(
+		name: string,
+		anchor: string | undefined,
+		where: { line: number; column: number }
+	): { x: number; y: number } | undefined {
+		const base = this.namedPoints.get(name)
+		if (!base) return undefined
+		if (!anchor) return base
+		const anchors = this.namedAnchors.get(name)
+		// A plain \coordinate is a point: in TikZ all of its anchors (east, north, ...) coincide.
+		if (!anchors) return base
+		// Exact name first, then ignoring case and spacing ("pin 15" / "pin15").
+		const squash = (k: string) => k.replace(/\s+/g, "").toLowerCase()
+		const hit = anchors.get(anchor) ?? [...anchors.entries()].find(([k]) => squash(k) === squash(anchor))?.[1]
+		if (hit) return hit
+		const known = [...anchors.keys()].filter((k) => k !== "center").slice(0, 16).join(", ")
+		this.collector.warning(
+			`'${name}' has no anchor '${anchor}' that I know - using the position of '${name}' instead.`,
+			{
+				line: where.line,
+				column: where.column,
+				code: "transform-unknown-anchor",
+				suggestion: `Anchors I know for '${name}': ${known}.`,
+			}
+		)
+		return base
+	}
+}
+
+/** Rotate an offset by a TikZ angle (counter-clockwise) in the Designer's y-down pixel frame. */
+function rotateYDown(dx: number, dy: number, rotationDeg: number): [number, number] {
+	if (!rotationDeg) return [dx, dy]
+	const a = (rotationDeg * Math.PI) / 180
+	const cos = Math.cos(a)
+	const sin = Math.sin(a)
+	return [dx * cos + dy * sin, -dx * sin + dy * cos]
+}
+
+/** TikZ compass anchors for a box given its left/right/top/bottom offsets (y down). */
+function compassOffsets(l: number, r: number, t: number, b: number): Record<string, [number, number]> {
+	const cx = (l + r) / 2
+	const cy = (t + b) / 2
+	return {
+		north: [cx, t],
+		south: [cx, b],
+		east: [r, cy],
+		west: [l, cy],
+		"north east": [r, t],
+		"north west": [l, t],
+		"south east": [r, b],
+		"south west": [l, b],
 	}
 }
 
@@ -487,18 +594,15 @@ function resolvePathElements(elements: TikzPathElement[], ctx: TransformContext,
 				break
 			}
 			case "named-point": {
-				const pt = ctx.lookupPoint(el.name)
+				const pt = ctx.resolveReference(el.name, el.anchor, el)
 				if (!pt) {
-					ctx.collector.warning(
-						`Named point '${el.name}' isn't defined - skipping the coordinate (anchors are not supported).`,
-						{
-							line: el.line,
-							column: el.column,
-							code: "transform-named-point",
-							suggestion:
-								"Named points must be declared with \\coordinate or \\node earlier in the file. Anchors like (R1.north) aren't supported yet - use a plain coordinate instead.",
-						}
-					)
+					ctx.collector.warning(`Named point '${el.name}' isn't defined - skipping the coordinate.`, {
+						line: el.line,
+						column: el.column,
+						code: "transform-named-point",
+						suggestion:
+							"Named points must be declared with \\coordinate or \\node earlier in the file, before they are used.",
+					})
 					flushPendingIfCoordinatePresent()
 					break
 				}
@@ -556,6 +660,8 @@ function resolvePathElements(elements: TikzPathElement[], ctx: TransformContext,
 					// can resolve. Covers both `coordinate (drain)` (pure bookkeeping, no body)
 					// and `node[nmos] (M1) {}` (named symbol placement).
 					if (el.name) ctx.rememberPoint(el.name, pos)
+					// `coordinate (a)` only names the point - it must not place a box.
+					if (el.command === "coordinate") break
 					const save = buildEmbeddedNodeSave(el, pos, ctx)
 					if (save) embeddedNodes.push(save)
 				} else {
@@ -1099,6 +1205,7 @@ function transformNode(stmt: NodeStatement, ctx: TransformContext): ComponentSav
 				consumed.add("rotate")
 				consumed.add("rotation")
 			}
+			if (stmt.name) ctx.rememberSymbolAnchors(stmt.name, pos, hit.symbol, rotation ?? 0)
 			if (stmt.label && stmt.label.length > 0) {
 				save.label = { value: stripMathDelimiters(stmt.label) }
 			}
@@ -1146,11 +1253,24 @@ function transformNode(stmt: NodeStatement, ctx: TransformContext): ComponentSav
 		position: pos,
 		size: { x: estimateTextWidthPx(textContent), y: 24 },
 	}
-	if (stmt.name) save.name = stmt.name
+	if (stmt.name) {
+		save.name = stmt.name
+		ctx.rememberBoxAnchors(stmt.name, pos, save.size)
+	}
 	if (textContent.length > 0) {
 		save.text = { text: textContent }
 	}
+	// A TikZ node only gets a border with `draw`; a plain `\node {text}` is just text.
+	if (!drawsBorder(stmt.options?.entries)) save.stroke = { opacity: 0 }
 	return [save as ComponentSaveObject]
+}
+
+/** True when a node's options ask TikZ to draw its border (`draw`, `draw=red`, ...). */
+function drawsBorder(entries: TikzOption[] | undefined): boolean {
+	return !!entries?.some((e) => {
+		const k = e.key.trim().toLowerCase()
+		return k === "draw" && e.value?.trim().toLowerCase() !== "none"
+	})
 }
 
 function buildEmbeddedNodeSave(
@@ -1163,7 +1283,12 @@ function buildEmbeddedNodeSave(
 		const hit = findSymbolInOptions(el.options.entries, ctx, true)
 		if (hit) {
 			const save: any = { type: "node", id: hit.symbol.tikzName, position: pos }
-			if (el.name) save.name = el.name
+			const rotation = numericOption(el.options.entries, "rotate") ?? numericOption(el.options.entries, "rotation")
+			if (rotation !== undefined) save.rotation = rotation
+			if (el.name) {
+				save.name = el.name
+				ctx.rememberSymbolAnchors(el.name, pos, hit.symbol, rotation ?? 0)
+			}
 			if (el.label && el.label.length > 0) save.label = { value: el.label }
 			return save as ComponentSaveObject
 		}
@@ -1175,8 +1300,12 @@ function buildEmbeddedNodeSave(
 		position: pos,
 		size: { x: estimateTextWidthPx(text), y: 24 },
 	}
-	if (el.name) save.name = el.name
+	if (el.name) {
+		save.name = el.name
+		ctx.rememberBoxAnchors(el.name, pos, save.size)
+	}
 	if (text.length > 0) save.text = { text }
+	if (!drawsBorder(el.options?.entries)) save.stroke = { opacity: 0 }
 	return save as ComponentSaveObject
 }
 
@@ -1204,7 +1333,7 @@ function coordToAbsolute(
 			return { x, y }
 		}
 		case "named": {
-			const p = ctx.lookupPoint(coord.name)
+			const p = ctx.resolveReference(coord.name, coord.anchor, { line: coord.line || fallbackLine, column: coord.column })
 			if (p) return p
 			ctx.collector.warning(`Coordinate refers to unknown point '${coord.name}'.`, {
 				line: coord.line || fallbackLine,
@@ -1223,8 +1352,9 @@ function coordToAbsolute(
 			// TikZ's `(A |- B)` / `(A -| B)` shorthand: take x from one named point and y
 			// from the other. Emit a targeted warning if either side is unknown so the user
 			// sees which name needs to be declared, rather than a generic "couldn't parse".
-			const xp = ctx.lookupPoint(coord.xFrom)
-			const yp = ctx.lookupPoint(coord.yFrom)
+			const where = { line: coord.line || fallbackLine, column: coord.column }
+			const xp = ctx.resolveReference(coord.xFrom, coord.xAnchor, where)
+			const yp = ctx.resolveReference(coord.yFrom, coord.yAnchor, where)
 			if (!xp || !yp) {
 				const missing = [!xp && coord.xFrom, !yp && coord.yFrom].filter(Boolean).join(", ")
 				ctx.collector.warning(

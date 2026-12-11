@@ -281,9 +281,10 @@ export function tokenizeTikz(source: string, collector: DiagnosticsCollector): T
 		if (/[A-Za-z_@]/.test(ch)) {
 			advance()
 			while (i < source.length && /[A-Za-z0-9_@^]/.test(source[i])) advance()
-			// A trailing dash is allowed only when followed by another identifier char, to keep
-			// operators like "--" from being absorbed.
-			while (i + 1 < source.length && source[i] === "-" && /[A-Za-z0-9_^]/.test(source[i + 1])) {
+			// A dash or slash continues the identifier only when another identifier char follows:
+			// "--" stays an operator, while TikZ key paths such as "resistors/scale" and
+			// "voltage/distance from node" stay one key.
+			while (i + 1 < source.length && (source[i] === "-" || source[i] === "/") && /[A-Za-z0-9_^]/.test(source[i + 1])) {
 				advance()
 				while (i < source.length && /[A-Za-z0-9_^]/.test(source[i])) advance()
 			}
@@ -296,7 +297,8 @@ export function tokenizeTikz(source: string, collector: DiagnosticsCollector): T
 		// character. In CircuiTikZ these appear as anchor names (`anchor=-`, `(oa.-)`, `(oa.+)`)
 		// and occasionally inside math labels (`{$+V_{CC}$}`). Emitting them as IDENTIFIER lets
 		// the paren-coordinate rule match `IDENT . IDENT` naturally and keeps label bodies clean.
-		if (ch === "-" || ch === "+") {
+		// A lone '/' (a key path that starts with "/", or "1/2" in a label) is harmless too.
+		if (ch === "-" || ch === "+" || ch === "/") {
 			advance()
 			push("IDENTIFIER", start, startLine, startCol)
 			continue

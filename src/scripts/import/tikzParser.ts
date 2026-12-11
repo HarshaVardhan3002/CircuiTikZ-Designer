@@ -144,6 +144,8 @@ export interface TikzPathControlsSegment extends BaseNode {
 
 export interface TikzPathEmbeddedNode extends BaseNode {
 	kind: "embedded-node"
+	/** "coordinate" only names the current point; "node" also places something there. */
+	command: "node" | "coordinate"
 	options: TikzOptionList | undefined
 	name: string | undefined
 	label: string | undefined
@@ -171,7 +173,16 @@ export type TikzCoordinate =
 	 *   `(A -| B)` → (B.x, A.y)  - horizontal-from-A, vertical-to-B
 	 * `xFrom` is the named point contributing the x coord, `yFrom` the y.
 	 */
-	| { kind: "intersection"; xFrom: string; yFrom: string; line: number; column: number }
+	| {
+			kind: "intersection"
+			xFrom: string
+			yFrom: string
+			/** Optional anchors on either side, e.g. `(oa.out |- R1.north)`. */
+			xAnchor?: string
+			yAnchor?: string
+			line: number
+			column: number
+	  }
 	| { kind: "raw"; raw: string; line: number; column: number }
 
 /**
@@ -671,22 +682,23 @@ class TikzParser {
 			if (opIdx > 0 && opIdx < bodyTokens.length - 1) {
 				const leftToks = bodyTokens.slice(0, opIdx)
 				const rightToks = bodyTokens.slice(opIdx + 1)
-				const leftName = leftToks[0]?.type === "IDENTIFIER" ? leftToks[0].value : null
-				const rightName = rightToks[0]?.type === "IDENTIFIER" ? rightToks[0].value : null
-				// Both sides must be parseable as references. We only need the base name for the
-				// intersection - anchors on either side are preserved via the raw text but we
-				// use the primary name for lookup. (CircuiTikZ rarely puts anchors inside `|-`.)
-				if (leftName && rightName) {
+				const left = this.referenceFromTokens(leftToks)
+				const right = this.referenceFromTokens(rightToks)
+				// Both sides must be parseable as references, each with an optional anchor
+				// (`oa.out`, `ic.pin 15`).
+				if (left && right) {
 					const op = bodyTokens[opIdx].value
-					const xFrom = op === "|-" ? leftName : rightName
-					const yFrom = op === "|-" ? rightName : leftName
+					const xSide = op === "|-" ? left : right
+					const ySide = op === "|-" ? right : left
 					return {
 						kind: "coord",
 						relative: false,
 						coord: {
 							kind: "intersection",
-							xFrom,
-							yFrom,
+							xFrom: xSide.name,
+							yFrom: ySide.name,
+							xAnchor: xSide.anchor,
+							yAnchor: ySide.anchor,
 							line: open.line,
 							column: open.column,
 						},
@@ -816,8 +828,24 @@ class TikzParser {
 		}
 	}
 
+	/**
+	 * Read `name` or `name.anchor` from the tokens of one side of an intersection. The anchor
+	 * may be several IDENTIFIER / NUMBER tokens (`pin 15`); its original spacing is kept.
+	 */
+	private referenceFromTokens(toks: TikzToken[]): { name: string; anchor?: string } | null {
+		if (toks.length === 0 || toks[0].type !== "IDENTIFIER") return null
+		if (toks.length === 1) return { name: toks[0].value }
+		if (toks.length < 3 || toks[1].type !== "DOT") return null
+		for (let k = 2; k < toks.length; k++) {
+			if (toks[k].type !== "IDENTIFIER" && toks[k].type !== "NUMBER") return null
+		}
+		const anchor = this.collector.sourceText.slice(toks[2].offset, toks[toks.length - 1].end).trim()
+		return { name: toks[0].value, anchor }
+	}
+
 	private parseEmbeddedNode(): TikzPathEmbeddedNode {
 		const cmdTok = this.advance()
+		const command = (cmdTok.parsed?.name ?? cmdTok.value.replace(/^\\/, "")) === "coordinate" ? "coordinate" : "node"
 		let options: TikzOptionList | undefined
 		if (this.check("LBRACKET")) options = this.parseOptionList()
 
@@ -833,6 +861,7 @@ class TikzParser {
 
 		return {
 			kind: "embedded-node",
+			command,
 			line: cmdTok.line,
 			column: cmdTok.column,
 			options,

@@ -47,10 +47,12 @@ export function handleControlSVG(): SVG.Element {
 }
 
 export function roundTikz(n: number): string {
-	return n.toLocaleString("en", {
+	const s = n.toLocaleString("en", {
 		maximumFractionDigits: 3,
 		notation: "standard",
 	})
+	// Negating a y of 0, or rounding e.g. -0.0004, prints "-0" in exported coordinates.
+	return s === "-0" ? "0" : s
 }
 
 /**

@@ -431,6 +431,58 @@ summary("Parser: stress - 20-segment alternating spline+wire mix doesn't choke")
 	assert(errors.length === 0, "No errors", `got ${JSON.stringify(errors)}`)
 }
 
+// --- Key paths, inline coordinates, intersection anchors ----------------------------------- //
+
+summary("Lexer: TikZ key paths with '/' tokenize cleanly")
+{
+	// `\ctikzset{resistors/scale=0.8}` and `voltage/distance from node=...` used to emit an
+	// "Unrecognised character '/'" warning even though the key itself was read correctly.
+	const src = "\\ctikzset{resistors/scale=0.8}\n\\draw (0,0) to[R, voltage/distance from node=.5] (2,0);"
+	const collector = new DiagnosticsCollector(src)
+	const doc = parseTikz(src, collector)
+	const illegals = collector.all().filter((d) => d.code === "lex-illegal")
+	assert(illegals.length === 0, "No ILLEGAL warnings for '/' in key paths",
+		`got ${illegals.length}: ${illegals.map((d) => d.message).join("; ")}`)
+	const cs = doc.statements.find((s) => s.kind === "ctikzset")
+	assert(cs?.options?.entries?.[0]?.key === "resistors/scale", "ctikzset key kept whole",
+		`got ${JSON.stringify(cs?.options?.entries?.[0])}`)
+	const toks = tokenizeTikz("a/b", new DiagnosticsCollector("a/b"))
+	assert(toks[0].type === "IDENTIFIER" && toks[0].value === "a/b", "a/b is one IDENTIFIER", `got ${toks[0].value}`)
+	const dashes = tokenizeTikz("(0,0) -- (1,0)", new DiagnosticsCollector("(0,0) -- (1,0)"))
+	assert(dashes.some((t) => t.type === "OPERATOR" && t.value === "--"), "'--' is still an operator")
+}
+
+summary("Parser: inline `coordinate (a)` is marked as a coordinate, not a node")
+{
+	const src = "\\draw (0,0) to[R] (2,0) coordinate (a) node[right] (lbl) {x};"
+	const collector = new DiagnosticsCollector(src)
+	const doc = parseTikz(src, collector)
+	const embedded = doc.statements[0].elements.filter((e) => e.kind === "embedded-node")
+	assert(embedded.length === 2, "Both inline elements parsed", `got ${embedded.length}`)
+	assert(embedded[0].command === "coordinate" && embedded[0].name === "a", "coordinate (a) has command 'coordinate'",
+		`got ${JSON.stringify({ command: embedded[0]?.command, name: embedded[0]?.name })}`)
+	assert(embedded[1].command === "node" && embedded[1].name === "lbl", "node (lbl) has command 'node'",
+		`got ${JSON.stringify({ command: embedded[1]?.command, name: embedded[1]?.name })}`)
+}
+
+summary("Parser: intersection keeps anchors on both sides")
+{
+	const src = "\\draw (oa.out |- R1.north) -- (Q1.C -| ic.pin 15);"
+	const collector = new DiagnosticsCollector(src)
+	const doc = parseTikz(src, collector)
+	const coords = doc.statements[0].elements.filter((e) => e.kind === "coord").map((e) => e.coord)
+	assert(coords.length === 2 && coords.every((c) => c.kind === "intersection"), "Both parse as intersections",
+		`got ${JSON.stringify(coords.map((c) => c.kind))}`)
+	assert(coords[0].xFrom === "oa" && coords[0].xAnchor === "out" && coords[0].yFrom === "R1" && coords[0].yAnchor === "north",
+		"(oa.out |- R1.north): x from oa.out, y from R1.north", `got ${JSON.stringify(coords[0])}`)
+	assert(coords[1].xFrom === "ic" && coords[1].xAnchor === "pin 15" && coords[1].yFrom === "Q1" && coords[1].yAnchor === "C",
+		"(Q1.C -| ic.pin 15): x from ic.pin 15, y from Q1.C", `got ${JSON.stringify(coords[1])}`)
+	const plain = parseTikz("\\draw (A |- B) -- (0,0);", new DiagnosticsCollector("\\draw (A |- B) -- (0,0);"))
+	const pc = plain.statements[0].elements[0].coord
+	assert(pc.kind === "intersection" && pc.xAnchor === undefined && pc.yAnchor === undefined, "(A |- B) has no anchors",
+		`got ${JSON.stringify(pc)}`)
+}
+
 // --- Done -------------------------------------------------------------------------------- //
 
 console.log(`\n${passes} passed, ${failures} failed`)
