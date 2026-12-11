@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- CircuiTikZ import: node placement keys. `right`, `left`, `above`, `below` and their combinations (also with a distance, such as `above left=2mm`), `anchor=<compass or pin>` (for example `node[npn, anchor=B]`), and `xshift` / `yshift` / `shift` on nodes.
+- CircuiTikZ import: end markers (poles) such as `to[R, *-o]`, `to[short, -o]`, `o-o`, `d-` and `os-s` become the component's start and end poles. A marked `short` or `open` becomes the matching component instead of a plain wire.
+- CircuiTikZ import: simple macros. `\newcommand`, `\renewcommand`, `\providecommand` (with arguments and an optional first argument) and `\def` (with `#1`...`#9`) are expanded before import. Line numbers in the import report still match the pasted code.
+- CircuiTikZ import: transformations. `scale`, `xscale`, `yscale`, `x=`, `y=`, `shift`, `xshift`, `yshift` and `rotate` work on `\begin{circuitikz}[...]`, on `\begin{scope}[...]` (nested) and on single `\draw` paths. `transform shape` and `scale=` on a node also scale node symbols.
+- CircuiTikZ import: global styles. `\ctikzset` and the picture's options choose the resistor, inductor, diode and source style (`resistor=european`, `cute inductors`, `[american]`, `[european]`, ...). Voltage style, `voltage dir` and `label/align` are applied to the Designer's environment settings.
+- German translation for the properties panels: environment presets and settings, section headers, labels, buttons, tooltips and choices. Switching the language updates panels that are already open.
+
 ### Fixed
 
 - CircuiTikZ import: anchors such as `(oa.out)`, `(Q1.C)`, `(ic.pin 15)` and `(M1.north)` now resolve to the exact pin or compass point, including on rotated nodes and inside `(A |- B)` / `(A -| B)` intersections. Before, they snapped to the node's centre. An unknown anchor now gives a warning that lists the anchors that exist.

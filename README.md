@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/github/license/HarshaVardhan3002/CircuiTikZ-Designer)](LICENSE)
 ![Version](https://img.shields.io/badge/version-1.1.0-4f5bd5)
 ![GitHub last commit](https://img.shields.io/github/last-commit/HarshaVardhan3002/CircuiTikZ-Designer/main)
-![Tests](https://img.shields.io/badge/tests-222%20passing-2e9d5b)
+![Tests](https://img.shields.io/badge/tests-242%20passing-2e9d5b)
 
 An interactive, visual editor for drawing electrical circuit diagrams and exporting them as LaTeX/CircuiTi*k*Z code. Draw the circuit, export compilable Ti*k*Z, and paste it into your paper. You can also go the other way: paste existing CircuiTi*k*Z code and edit it visually, or (Beta) detect a circuit from a photo of a hand-drawn diagram.
 
@@ -29,7 +29,12 @@ An interactive, visual editor for drawing electrical circuit diagrams and export
 
 ### Stable
 
-- **Import CircuiTikZ code.** Paste code, drop a `.tex` / `.tikz` file, or open one, and get an editable diagram. The importer understands the common textbook idioms: short forms like `to[R=1k]`, `to[C, l=$C_1$]`, `node[op amp]`, named nodes and coordinates, `..controls..` splines and more. Pin and compass anchors such as `(oa.out)`, `(Q1.C)`, `(ic.pin 15)` and `(M1.north)` land on the exact pin, also on rotated nodes and inside `(A |- B)` intersections.
+- **Import CircuiTikZ code.** Paste code, drop a `.tex` / `.tikz` file, or open one, and get an editable diagram. The importer understands the common textbook idioms: short forms like `to[R=1k]`, `to[C, l=$C_1$]`, `node[op amp]`, named nodes and coordinates, `..controls..` splines and more. Pin and compass anchors such as `(oa.out)`, `(Q1.C)`, `(ic.pin 15)` and `(M1.north)` land on the exact pin, also on rotated nodes and inside `(A |- B)` intersections. It also handles:
+  - node placement: `right`, `above left=2mm` and `anchor=B`;
+  - end markers such as `to[R, *-o]`;
+  - simple `\newcommand` and `\def` macros;
+  - `scale`, `shift`, `rotate` and `transform shape` on the picture, on scopes and on single paths;
+  - global styles such as `\ctikzset{resistor=european}`, `[american voltages]` and `voltage dir=RP`.
 - **Import report.** Every import that is not perfectly clean opens a report. Each warning shows the line and column, the source line, and a plain-English tip. Click an issue to jump to its line, then fix the source and press _Fix and retry_. The report can be copied or downloaded.
 - **JSON round trip.** Files saved by the Designer re-open with forgiving validation: missing optional fields become warnings, and unknown fields are kept.
 - **One Import dialog** with tabs for _Upload file_, _Paste code_ and _Image (Beta)_, plus automatic detection of JSON vs. CircuiTikZ.
@@ -152,12 +157,12 @@ npm test
 
 | Suite                                                                       | Tests   |
 | --------------------------------------------------------------------------- | ------- |
-| Import (lexer, parser, transformer, integration, fuzz)                      | 92      |
+| Import (lexer, parser, transformer, integration, fuzz)                      | 112     |
 | Spline round trip                                                           | 14      |
 | Spline stress                                                               | 8       |
 | Spline editing                                                              | 17      |
 | Vision (providers, prompt, schema, mapper, classifier, storage, vocabulary) | 91      |
-| **Total**                                                                   | **222** |
+| **Total**                                                                   | **242** |
 
 The tests run directly on the TypeScript sources with Node. They need no browser and no build.
 
@@ -183,10 +188,14 @@ examples/                   example images and README screenshots
 
 ## Known limitations
 
-- **Node placement keys.** `right`, `above`, `anchor=west` and similar are not applied yet: imported text is centred on its point. Move it after import, or write the position you want.
-- **Wire end markers.** Terminal decorations such as `-o` and `*-*` are read but not drawn.
-- **Not supported yet:** macros (`\newcommand`, `\def`; paste the expanded code), global `\ctikzset` settings, and PGF transforms such as `scale=`. The import report lists each of these when it skips one.
-- **Translation.** Most of the interface is in German, but a few panels (for example the environment variable presets) still show English.
+- **Import is not a TeX engine.** These are not supported, and the import report lists each one when it skips it:
+  - placement relative to other nodes (`right=of A`, from the positioning library);
+  - macros with delimited parameters (`\def\a#1.{...}`);
+  - `transform canvas`;
+  - `\ctikzset` keys that have no Designer setting, such as `resistors/scale`.
+- **`transform shape`** scales and rotates node symbols such as transistors and grounds. Bipoles such as resistors keep their normal size.
+- **Imported style settings apply to the whole drawing.** Voltage style, voltage direction and label alignment are settings of the whole drawing in the Designer. Importing code that sets them changes them for everything already on the canvas.
+- **CircuiTikZ names stay in English** in the German interface. Anchors (`north`), line styles (`dashed`), arrow tips (`latex`), font sizes (`small`) and symbol options are shown as they appear in the exported code.
 - **Beta features** depend on the model. Image detection can misread components, so always review its result.
 
 ## Contributing
