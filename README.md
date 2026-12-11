@@ -1,51 +1,69 @@
 # CircuiTi*k*Z-Designer
 
-[![License](https://img.shields.io/github/license/circuit2tikz/circuitikz-designer)](LICENSE)
-![GitHub last commit (dev)](https://img.shields.io/github/last-commit/circuit2tikz/circuitikz-designer/dev)
-![GitHub commit activity (dev)](https://img.shields.io/github/commit-activity/m/circuit2tikz/circuitikz-designer/dev)
-![GitHub Issues or Pull Requests](https://img.shields.io/github/issues/circuit2tikz/circuitikz-designer)
+[![License](https://img.shields.io/github/license/HarshaVardhan3002/CircuiTikZ-Designer)](LICENSE)
+![Version](https://img.shields.io/badge/version-1.1.0-4f5bd5)
+![GitHub last commit](https://img.shields.io/github/last-commit/HarshaVardhan3002/CircuiTikZ-Designer/main)
+![Tests](https://img.shields.io/badge/tests-198%20passing-2e9d5b)
 
-An interactive, visual, online editor for creating electrical circuit diagrams for LaTeX/CircuiTi*k*Z with ease - now with AI Beta circuit detection from a photo of a hand-drawn diagram. Try it out [online](https://circuit2tikz.tf.fau.de/designer/)!
+An interactive, visual editor for drawing electrical circuit diagrams and exporting them as LaTeX/CircuiTi*k*Z code. Draw the circuit, export compilable Ti*k*Z, and paste it into your paper. You can also go the other way: paste existing CircuiTi*k*Z code and edit it visually, or (Beta) detect a circuit from a photo of a hand-drawn diagram.
 
-> **About this fork.** This is a fork of [Circuit2TikZ/CircuiTikZ-Designer](https://github.com/Circuit2TikZ/CircuiTikZ-Designer), the open-source editor from FAU Erlangen-Nürnberg. The editor itself is their work. This fork adds the v1.1 features below: circuit detection from photos through vision models, an AI assistant with tool calling, the redesigned interface, internationalization, logging and import fixes. The CircuiTikZ import parser (lexer, parser, transformer) was offered upstream as [PR #81](https://github.com/Circuit2TikZ/CircuiTikZ-Designer/pull/81), which was closed without being merged.
+> **About this fork.** This is a fork of [Circuit2TikZ/CircuiTikZ-Designer](https://github.com/Circuit2TikZ/CircuiTikZ-Designer), the open-source editor from FAU Erlangen-Nürnberg. The editor itself is their work, and you can try the original [online](https://circuit2tikz.tf.fau.de/designer/). This fork adds the v1.1 features listed below: CircuiTikZ import with an import report, circuit detection from photos through vision models, an AI assistant with tool calling, an MCP server, the redesigned interface with themes and a command palette, a German translation, a cubic spline tool, logging, and import fixes. The CircuiTikZ import parser (lexer, parser, transformer) was offered upstream as [PR #81](https://github.com/Circuit2TikZ/CircuiTikZ-Designer/pull/81), which was closed without being merged.
+
+![CircuiTikZ-Designer editor with an inverting amplifier](./examples/screenshots/editor.png)
+
+## Contents
+
+- [What's new in v1.1](#whats-new-in-v11)
+- [Screenshots](#screenshots)
+- [Getting started](#getting-started)
+- [All commands](#all-commands)
+- [Using the AI features (Beta)](#using-the-ai-features-beta)
+- [Driving the editor from an agent (MCP, Beta)](#driving-the-editor-from-an-agent-mcp-beta)
+- [Tests](#tests)
+- [Project layout](#project-layout)
+- [Known limitations](#known-limitations)
+- [Contributing](#contributing)
+- [Roadmap](#roadmap)
 
 ## What's new in v1.1
 
-CircuiTi*k*Z-Designer v1.1 makes the path from "I have a circuit on paper" to "compilable LaTeX" dramatically shorter:
+### Stable
 
-- **Detect from image (AI Beta)** - drop a photo or scan of a hand-drawn circuit and let a configured vision model parse it into editable components and wires. Bring your own provider; nothing leaves your machine without your key.
-- **Three providers shipped out of the box:**
-    - OpenAI-compatible endpoints (OpenAI, Ollama, LM Studio, vLLM, anything that speaks the chat-completions JSON dialect)
-    - Anthropic Claude (3.5 / 4 / 4.5 Sonnet, Opus, Haiku - anything with vision)
-    - Google Gemini (2.0 / 2.5 Flash & Pro)
-- **Per-component confidence flagging** - the importer marks any component the model wasn't confident about so you can review them before accepting.
-- **251-entry component vocabulary** sent to the model - covers the full CircuiTi*k*Z library including transistors, gates, sources, instruments, and node-style symbols.
-- **Modern UI** - the default layout has been redesigned from the ground up: a glass-style top toolbar, a polished status bar, themable colour palettes, and a command palette (`Ctrl/⌘+K`). The original Bootstrap layout is preserved as **Classic** mode for users who prefer it.
-- **First-class top-bar** - Save, Import, Export, Undo / Redo and Settings are visible without searching. The Import dropdown surfaces "Detect from image (AI Beta)" with a sparkle icon next to "From file" and "Paste TikZ".
-- **First-time onboarding** - a one-time welcome card on first visit, an enriched empty-canvas hint that shows the three ways to start, and a `?` shortcut overlay.
+- **Import CircuiTikZ code.** Paste code, drop a `.tex` / `.tikz` file, or open one, and get an editable diagram. The importer understands the common textbook idioms: short forms like `to[R=1k]`, `to[C, l=$C_1$]`, `node[op amp]`, `(A |- B)` intersections, named nodes, `..controls..` splines and more.
+- **Import report.** Every import that is not perfectly clean opens a report. Each warning shows the line and column, the source line, and a plain-English tip. Click an issue to jump to its line, then fix the source and press _Fix and retry_. The report can be copied or downloaded.
+- **JSON round trip.** Files saved by the Designer re-open with forgiving validation: missing optional fields become warnings, and unknown fields are kept.
+- **One Import dialog** with tabs for _Upload file_, _Paste code_ and _Image (Beta)_, plus automatic detection of JSON vs. CircuiTikZ.
+- **Cubic spline tool** (Symbols → Basic). Draw curved paths with draggable handles. Each anchor can be a corner, smooth (G¹) or mirrored (C¹), and splines export as `..controls (c1) and (c2) ..`.
+- **Redesigned interface.** A new toolbar, a status bar (tool, cursor position in cm, zoom, component count), a first-visit welcome card and an empty-canvas hint. The original Bootstrap look is still available as **Classic** mode in Settings.
+- **10 themes**: Modern Light, Modern Charcoal, AMOLED Black, Peach, Sky, Forest, Nord, Bauhaus, Classic Light and Classic Dark.
+- **Command palette** (`Ctrl/⌘ + K`) with fuzzy search across tools, file actions, themes and languages.
+- **English and German interface.** It follows your browser language on first visit and can be switched in the top bar.
+- **Keyboard shortcuts** for every main action. Press `?` for the full list.
+- **Log panel** with a runtime log of imports, exports and AI calls, so failures are never silent.
+- **One-command development** with `npm run dev`, which starts the app and the local AI proxy together.
 
-### Beta scope for maintainers
+### Beta
 
-The following v1.1 surfaces are intentionally marked **Beta** because their quality depends on the selected provider/model and user review:
+These depend on the AI provider and model you choose, so review their results:
 
-- Detect from image / image-to-circuit import
-- AI Provider settings and provider-status chips
-- AI Assistant chat, visual check, and model tool-calling
-- MCP / harness automation flows intended for model-driven editing
+- **Detect from image.** Drop a photo or scan of a hand-drawn circuit, and a vision model turns it into components and wires. Components the model was unsure about are marked for review.
+- **AI Assistant chat.** Ask it to build or change the circuit ("draw an RC low-pass filter"). It reads and edits the canvas through tools and can check its own work visually.
+- **Bring your own provider.** OpenAI-compatible endpoints (OpenAI, Ollama, LM Studio, vLLM and others), Anthropic Claude, and Google Gemini.
+- **MCP server.** Lets an external agent (for example Claude Code) inspect and edit the open circuit.
 
-The core editor, modern UI, command palette, parser/import diagnostics, spline editor, JSON/TikZ import, and export paths are not labelled Beta.
+## Screenshots
 
-## Overview
+|                              Paste CircuiTikZ code                               |               Import report with line-level warnings               |
+| :------------------------------------------------------------------------------: | :----------------------------------------------------------------: |
+|          ![Paste code import](./examples/screenshots/import-paste.png)           |     ![Import report](./examples/screenshots/import-report.png)     |
+|                       **Export to compilable Ti*k*Z code**                       |                        **Command palette**                         |
+|        ![Export CircuiTikZ code](./examples/screenshots/export-tikz.png)         |   ![Command palette](./examples/screenshots/command-palette.png)   |
+|                           **Detect from image (Beta)**                           |                      **AI Assistant (Beta)**                       |
+|          ![Detect from image](./examples/screenshots/detect-image.png)           |      ![AI Assistant](./examples/screenshots/ai-assistant.png)      |
+|                      **Dark theme with the symbol library**                      |                  **German interface, Nord theme**                  |
+| ![Dark theme with symbol drawer](./examples/screenshots/editor-dark-symbols.png) | ![German interface](./examples/screenshots/editor-german-nord.png) |
 
-CircuiTi*k*Z-Designer bridges the gap between visual circuit design and precise LaTeX code, letting you design, customize, and export diagrams without manually writing TikZ commands.
-Whether you're preparing academic papers, teaching materials, or engineering documentation, CircuiTi*k*Z-Designer provides:
-
-- A clean, intuitive interface for fast diagram creation
-- An extensive component library for all your circuit needs
-- Real-time previews and instant export to high-quality LaTeX code
-- AI-assisted intake from a hand-drawn sketch (Beta) - bring your own provider, your keys never leave the browser
-
-Stop wrestling with code syntax - focus on your circuit design, and let CircuiTikZ-Designer handle the Ti*k*Z.
+The original workflow from the upstream project still works the same way:
 
 |         Edit in CircuiTi*k*Z-Designer         |            Export to compilable Ti*k*Z code            |
 | :-------------------------------------------: | :----------------------------------------------------: |
@@ -55,60 +73,137 @@ Stop wrestling with code syntax - focus on your circuit design, and let CircuiTi
 | :--------------------------------------------------------: |
 | ![sallen-key overleaf](./examples/sallen-key_overleaf.png) |
 
-## Key Features
+## Getting started
 
-- **Detect from Image (AI Beta):** upload a hand-drawn circuit photo; the app extracts components and wires using a vision LLM you configure (OpenAI / Anthropic / Gemini / local Ollama / LM Studio). Per-component confidence flagging lets you review before accepting.
-- **Modern UI with Classic fallback:** redesigned interface with a glass-effect navbar, themable palettes, command palette (`Ctrl/⌘+K`), keyboard-shortcut overlay, and a polished status bar. Toggle to "Classic" in Settings if you prefer the original look.
-- **Visual Circuit Design:** intuitive interface with multi-tab support and component grouping
-- **Wide Component Library:** 251+ symbols including most circuit elements plus tikz primitives like rectangles, ellipses and arrows
-- **Export Ready:** generate clean LaTeX/TikZ code and compatible SVG exports for seamless document integration
-- **Advanced Editing:** rotate, scale, align, distribute, and snap components with clear visuals and flexible editing capabilities
-- **Component Variants:** easily switch between different versions of components and adjust their properties via the properties window
-- **Cross-Platform Friendly:** dark mode and mobile support for comfortable online editing anywhere
-- **MathJax Support:** write MathJax math expressions directly inside text components with real-time rendering
-- **Internationalised:** English and German UI strings, with a stub for adding more locales
+**You need** [Node.js](https://nodejs.org/) 22.7 or newer (the tests use `--experimental-transform-types`). The steps below were checked with Node 24.18 and npm 12.0.
 
-## Use locally
+```bash
+git clone https://github.com/HarshaVardhan3002/CircuiTikZ-Designer.git
+cd CircuiTikZ-Designer
+npm install
+npm run dev
+```
 
-1. Have [Node.js](https://nodejs.org/) installed
-2. Clone the repository
-3. Run "npm install" in terminal in project directory
-4. Run "npm start" in terminal in project directory
-5. Open website at URL provided in command line output
+Then open <http://localhost:1234>. `npm run dev` starts two things together, and `Ctrl+C` stops both:
 
-## How to use
+- the Parcel dev server with hot reload, on port 1234
+- the local AI proxy on port 8787 (see [Using the AI features](#using-the-ai-features-beta))
 
-All controls of the application are explained in the help menu in the top right corner via the circled questionmark in the application itself. You can also press `?` at any time to open the keyboard shortcut overlay, or `Ctrl/⌘+K` for the command palette.
+If you don't need the AI features, `npm start` runs only the dev server.
 
-To use **Detect from image (AI Beta)**:
+**Note for npm 12.** npm 12 does not run package install scripts unless you approve them. The web app doesn't need them. The desktop app needs Electron's script, which downloads the Electron binary:
 
-1. Open **Settings** (gear icon, top right) and configure an AI Beta provider in the *AI Provider* section. You'll need an API key for OpenAI, Anthropic, or Google - or a base URL to your local Ollama / LM Studio / vLLM endpoint.
-2. Click **Import → Detect from image (AI Beta)** in the navbar (or just drag an image file onto the canvas).
-3. Pick a hand-drawn or photographed circuit (PNG, JPEG, or WebP).
-4. Click **Detect**. The model returns a list of components and wires; the importer drops them on the canvas and flags any low-confidence items for review.
-5. Review the orange-highlighted components, fix any misreads, and export as you would any other circuit.
+```bash
+npm install-scripts approve electron
+npm install
+```
 
-If you need help, please use the [general discussions](https://github.com/Circuit2TikZ/CircuiTikZ-Designer/discussions/categories/general) page.
+## All commands
+
+| Command                                                           | What it does                                                                                  |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `npm run dev`                                                     | Dev server on <http://localhost:1234> **and** the AI proxy on port 8787, in one terminal.     |
+| `npm start`                                                       | Dev server only (Parcel, hot reload, port 1234).                                              |
+| `npm run build`                                                   | Production build into `dist/`. The output is static files you can host anywhere.              |
+| `npm test`                                                        | Runs all five test suites (see [Tests](#tests)).                                              |
+| `npm run test:import`                                             | CircuiTikZ lexer, parser and transformer tests.                                               |
+| `npm run test:spline` / `test:spline-stress` / `test:spline-edit` | Spline round-trip, stress and editing tests.                                                  |
+| `npm run test:vision`                                             | Image-detection tests: providers, prompt, schema, mapper, storage.                            |
+| `npm run electron`                                                | Builds, then opens the app in an Electron desktop window.                                     |
+| `npm run standalone`                                              | Runs the desktop app through Electron Forge.                                                  |
+| `npm run package`                                                 | Packages the desktop app (output in `build/`).                                                |
+| `npm run make`                                                    | Builds installers: Squirrel and WiX on Windows, `.deb` / `.rpm` on Linux, `.zip` everywhere.  |
+| `node scripts/ai-proxy.mjs`                                       | Only the AI proxy. On Windows you can double-click `run-ai-proxy.bat` instead.                |
+| `node scripts/mcp-server.mjs`                                     | The MCP server for external agents (see [below](#driving-the-editor-from-an-agent-mcp-beta)). |
+
+## Using the AI features (Beta)
+
+1. Open **Settings** (gear icon, top right) and go to **AI Provider**.
+2. Choose a provider and enter your API key and model. For a local server such as Ollama or LM Studio, enter its base URL and leave the key empty. Press **Test connection**, then **Save**.
+3. To detect a circuit from a photo, click the sparkle icon in the top bar (or drop an image on the canvas), pick a PNG, JPEG or WebP image, and press **Detect (Beta)**. Check the highlighted low-confidence components before you export.
+4. To use the assistant, click the chat button in the bottom right corner.
+
+![AI provider settings](./examples/screenshots/ai-provider-settings.png)
+
+**If you see "Failed to fetch".** Some OpenAI-compatible gateways don't send CORS headers, so the browser blocks their replies. Run the included proxy (`npm run dev` already does) and set the base URL to `http://localhost:8787/v1`. By default the proxy forwards to `https://chat-ai.academiccloud.de`. To use another server, start it with `UPSTREAM=https://your.host node scripts/ai-proxy.mjs` (and `PORT=...` to change the port).
+
+**Your keys.** Keys are saved in this browser's local storage and sent only to the provider you configured. Anyone with access to this browser profile can read them.
+
+## Driving the editor from an agent (MCP, Beta)
+
+`scripts/mcp-server.mjs` exposes the open editor as [Model Context Protocol](https://modelcontextprotocol.io/) tools. It runs on stdio for the agent and talks to the editor over a local WebSocket.
+
+1. Register the server with your agent, for example in Claude Code:
+    ```bash
+    claude mcp add circuitikz -- node /path/to/CircuiTikZ-Designer/scripts/mcp-server.mjs
+    ```
+2. Open the editor with `?harness=7077` in the address, for example <http://localhost:1234/?harness=7077>. The editor connects to the server, and the server's terminal shows `editor connected`.
+3. The agent can now use these tools: `list_components`, `get_component`, `describe_canvas`, `list_symbols`, `resolve_components`, `lookup_pattern`, `add_component`, `connect`, `place_relative`, `move_component`, `rotate_component`, `flip_component`, `delete_component`, `clear`, `import_tikz`, `export_tikz`, `export_json`, `verify_circuit` and `get_logs`.
+
+The WebSocket port defaults to 7077. Change it with `HARNESS_PORT=...`. The bridge only runs when the `?harness=` parameter is present. It has no authentication, so keep it on your own machine.
+
+The same functions are available in the browser console as `window.circuitAPI`, for example `circuitAPI.importTikz("\\draw (0,0) to[R] (2,0);")`.
+
+## Tests
+
+```bash
+npm test
+```
+
+| Suite                                                                       | Tests   |
+| --------------------------------------------------------------------------- | ------- |
+| Import (lexer, parser, transformer, integration, fuzz)                      | 81      |
+| Spline round trip                                                           | 14      |
+| Spline stress                                                               | 8       |
+| Spline editing                                                              | 17      |
+| Vision (providers, prompt, schema, mapper, classifier, storage, vocabulary) | 78      |
+| **Total**                                                                   | **198** |
+
+The tests run directly on the TypeScript sources with Node. They need no browser and no build.
+
+## Project layout
+
+```
+src/
+  pages/index.html          the single page app
+  scripts/
+    controllers/            UI controllers (import, export, themes, command palette, ...)
+    components/             circuit components, including the cubic spline
+    import/                 CircuiTikZ lexer, parser, transformer and diagnostics
+    vision/                 Detect from image: providers, prompts, pipeline, storage
+    chatController.ts       AI Assistant
+    circuitAPI.ts           programmatic API used by the assistant and the MCP server
+    harnessBridge.ts        WebSocket bridge to scripts/mcp-server.mjs
+    i18n.ts                 English and German strings
+  styles/                   design tokens, themes and polish layer (SCSS)
+scripts/                    dev runner, AI proxy, MCP server, SVG inliner
+tests/                      import, spline and vision test suites
+examples/                   example images and README screenshots
+```
+
+## Known limitations
+
+- **Import anchors.** References to component anchors such as `(oa.out)` or `(Q1.C)` currently resolve to the component's centre. For exact results, use plain coordinates.
+- **Inline coordinates.** `\draw ... coordinate (a)` inside a path is imported as an extra rectangle. A separate `\coordinate (a) at (x,y);` imports correctly.
+- **Labels on `short`.** `to[short, l=...]` can be imported as an inductor. Put labels on the component, not on the wire.
+- **Not supported yet:** macros (`\newcommand`, `\def`; paste the expanded code), global `\ctikzset` settings, and PGF transforms such as `scale=`. The import report lists each of these when it skips one.
+- **Translation.** Most of the interface is in German, but a few panels (for example the environment variable presets) still show English.
+- **Beta features** depend on the model. Image detection can misread components, so always review its result.
 
 ## Contributing
 
-### Bug reporting
+- **Bugs:** please open an issue with the steps to reproduce it. Issues about the original editor belong on the [upstream issues page](https://github.com/Circuit2TikZ/CircuiTikZ-Designer/issues).
+- **Ideas:** the upstream [discussions](https://github.com/Circuit2TikZ/CircuiTikZ-Designer/discussions/categories/ideas) page is the place for feature requests to the original project.
+- **Code:** fork the repository, run `npm test`, and open a pull request.
 
-Please use the [issues page](https://github.com/Circuit2TikZ/CircuiTikZ-Designer/issues) of the project to report bugs. Please always provide steps on how to reproduce the bug.
+## Roadmap
 
-### Feature requests
+These are goals, not promises:
 
-You can post feature requests and discuss them on the [discussions](https://github.com/Circuit2TikZ/CircuiTikZ-Designer/discussions/categories/ideas) page.
+- **v1.5: simulation.** Animated circuit simulation with a TypeScript DC/AC/transient solver that uses the same component graph as the image detector. Inspired by NgSpice and Falstad.
+- **v2: chip design subset.** An IC design mode with pin layouts, package outlines, multi-layer routing and design rule checks.
+- **Other work:** reading values from photos (R₁ = 10 kΩ, not only "resistor"), a second checking pass for detection, and an in-browser ONNX model for people who don't want a cloud provider.
 
-### Contribute code/component implementations
+## License
 
-Fork the repo, and create a pull request. Please always test your code thoroughly!
-
-## Roadmap / Future scope
-
-These are aspirations - not commitments. Highlights:
-
-- **V1.5 - Simulation Engine.** Animated circuit simulation built on a pure-TS DC/AC/transient solver, sharing the same component graph the v1.1 detection pipeline produces. Inspirations: NgSpice, Falstad.
-- **V2 - Semiconductor Design Subset.** A chip / IC design mode with pin layouts, package outlines, multi-layer routing, and DRC. Likely a sub-app sharing the symbol library but with its own canvas mode. Major surface area, not a near-term commitment.
-- **V2+ - MCP Integration.** Expose the editor and detection pipeline as a Model Context Protocol server so external automation tools can inspect, edit, and extend circuits programmatically.
-- **Other deferred work:** label/value OCR (recover R₁=10kΩ from the photo, not just *resistor*), multi-pass refinement (chain detection → critic → edit-only second pass), an ONNX in-browser fallback for users who don't want to configure a cloud provider.
+GPL-3.0, like the upstream project. See [LICENSE](LICENSE). The original editor is by Manuel Kirzinger, Philipp Wiedemann and Christof Pfannenmüller at FAU Erlangen-Nürnberg.
