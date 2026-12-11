@@ -1,4 +1,5 @@
 import * as SVG from "@svgdotjs/svg.js"
+import { bindUi } from "../i18n"
 import { CanvasController, EditableProperty, Undo } from "../internal"
 
 export class SliderProperty extends EditableProperty<SVG.Number> {
@@ -64,7 +65,7 @@ export class SliderProperty extends EditableProperty<SVG.Number> {
 
 		let distanceLabel = document.createElement("label") as HTMLLabelElement
 		distanceLabel.classList.add("input-group-text", "fs-6")
-		distanceLabel.innerHTML = this.label
+		bindUi(distanceLabel, this.label)
 		distanceLabel.setAttribute("for", "labelDistanceSlider")
 		col.appendChild(distanceLabel)
 

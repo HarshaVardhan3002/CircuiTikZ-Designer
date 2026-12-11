@@ -1,4 +1,5 @@
 import { EditableProperty } from "../internal"
+import { bindUi } from "../i18n"
 
 export class ButtonGridProperty extends EditableProperty<never> {
 	private buttonsPerRow: 1 | 2 | 3 | 4 | 6 | 12
@@ -50,7 +51,7 @@ export class ButtonGridProperty extends EditableProperty<never> {
 				"gap-1"
 			)
 			if (this.tooltips[index]) {
-				button.setAttribute("data-bs-title", this.tooltips[index])
+				bindUi(button, this.tooltips[index], "tooltip")
 				button.setAttribute("data-bs-toggle", "tooltip")
 			}
 			if (this.materialSymbols) {
@@ -77,7 +78,7 @@ export class ButtonGridProperty extends EditableProperty<never> {
 			}
 			if (label[0]) {
 				let spanMat = document.createElement("span") as HTMLSpanElement
-				spanMat.innerHTML = label[0]
+				bindUi(spanMat, label[0])
 				button.appendChild(spanMat)
 			}
 			button.addEventListener("click", callback)

@@ -1,4 +1,5 @@
 import { EditableProperty } from "../internal"
+import { bindUi } from "../i18n"
 
 export class SectionHeaderProperty extends EditableProperty<string> {
 	private labelElement: HTMLElement
@@ -9,7 +10,7 @@ export class SectionHeaderProperty extends EditableProperty<string> {
 	public buildHTML(): HTMLElement {
 		this.labelElement = document.createElement("span") as HTMLSpanElement
 		this.labelElement.classList.add("col-12", "form-label", "mb-0", "fw-bold")
-		this.labelElement.innerHTML = this.value ?? ""
+		bindUi(this.labelElement, this.value ?? "")
 
 		let row = this.getRow()
 		row.appendChild(this.labelElement)
@@ -18,7 +19,7 @@ export class SectionHeaderProperty extends EditableProperty<string> {
 	protected disable(disabled?: boolean): void {}
 	public updateHTML(): void {
 		if (this.labelElement) {
-			this.labelElement.innerHTML = this.value
+			bindUi(this.labelElement, this.value)
 		}
 	}
 	protected clone(value: string, _allEqual: boolean): SectionHeaderProperty {

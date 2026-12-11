@@ -1,4 +1,5 @@
 import { EditableProperty } from "../internal"
+import { bindUi } from "../i18n"
 
 export class InfoProperty extends EditableProperty<string> {
 	private valueElement: HTMLSpanElement
@@ -25,7 +26,7 @@ export class InfoProperty extends EditableProperty<string> {
 
 		this.labelElement = document.createElement("span") as HTMLSpanElement
 		this.labelElement.classList.add("text-start", "col-auto", "me-3")
-		this.labelElement.innerHTML = this.labelString || "Label"
+		bindUi(this.labelElement, this.labelString || "Label")
 		row.appendChild(this.labelElement)
 
 		this.valueElement = document.createElement("span") as HTMLSpanElement

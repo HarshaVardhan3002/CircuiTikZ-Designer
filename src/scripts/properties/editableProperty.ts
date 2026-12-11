@@ -1,4 +1,5 @@
 import { MainController, Modes } from "../internal"
+import { bindUi } from "../i18n"
 
 type ChangeEvent<T> = {
 	previousValue: T
@@ -117,7 +118,7 @@ export abstract class EditableProperty<T> {
 			this.element = this.buildHTML()
 
 			if (this.tooltip && this.element) {
-				this.element.setAttribute("data-bs-title", this.tooltip)
+				bindUi(this.element, this.tooltip, "tooltip")
 				this.element.setAttribute("data-bs-toggle", "tooltip")
 			}
 		}

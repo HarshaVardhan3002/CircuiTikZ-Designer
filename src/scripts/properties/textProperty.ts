@@ -1,4 +1,5 @@
 import { CanvasController, EditableProperty, Undo } from "../internal"
+import { bindUi, tUi } from "../i18n"
 
 export class TextProperty extends EditableProperty<string> {
 	private input: HTMLInputElement
@@ -28,7 +29,7 @@ export class TextProperty extends EditableProperty<string> {
 		{
 			let labelSpan = document.createElement("span") as HTMLSpanElement
 			labelSpan.classList.add("input-group-text")
-			labelSpan.innerHTML = this.label ?? ""
+			bindUi(labelSpan, this.label ?? "")
 			inputDiv.appendChild(labelSpan)
 
 			this.input = document.createElement("input") as HTMLInputElement
@@ -84,7 +85,7 @@ export class TextProperty extends EditableProperty<string> {
 				this.input.classList.add("is-invalid")
 				this.input.classList.add("is-invalid")
 				this.invalidDiv.classList.remove("d-none")
-				this.invalidDiv.innerHTML = "Invalid! " + msg
+				this.invalidDiv.innerHTML = tUi("Invalid!") + " " + msg
 			}
 		}
 	}

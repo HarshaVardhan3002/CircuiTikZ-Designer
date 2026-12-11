@@ -1,4 +1,5 @@
 import { EditableProperty, Undo } from "../internal"
+import { bindUi } from "../i18n"
 
 export class BooleanProperty extends EditableProperty<boolean> {
 	private checkBox: HTMLInputElement
@@ -31,7 +32,7 @@ export class BooleanProperty extends EditableProperty<boolean> {
 		{
 			let labelElement = document.createElement("label") as HTMLLabelElement
 			labelElement.classList.add("input-group-text", "flex-grow-1")
-			labelElement.innerHTML = this.label || "CheckBox"
+			bindUi(labelElement, this.label || "CheckBox")
 			col.appendChild(labelElement)
 
 			let checkBoxContainer = document.createElement("div") as HTMLDivElement

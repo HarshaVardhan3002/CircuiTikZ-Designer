@@ -1,4 +1,5 @@
 import { EditableProperty, Undo } from "../internal"
+import { bindUi } from "../i18n"
 
 export type ChoiceEntry = {
 	key: string
@@ -32,7 +33,7 @@ export class ChoiceProperty<T extends ChoiceEntry> extends EditableProperty<T> {
 		{
 			let anchorLabel = document.createElement("label") as HTMLLabelElement
 			anchorLabel.classList.add("input-group-text")
-			anchorLabel.innerHTML = this.label
+			bindUi(anchorLabel, this.label)
 			col.appendChild(anchorLabel)
 
 			this.selectElement = document.createElement("select") as HTMLSelectElement
@@ -44,7 +45,7 @@ export class ChoiceProperty<T extends ChoiceEntry> extends EditableProperty<T> {
 
 				let optionElement = document.createElement("option") as HTMLOptionElement
 				optionElement.value = labelKey
-				optionElement.innerHTML = labelName
+				bindUi(optionElement, labelName)
 				optionElement.selected = this.value ? labelKey == this.value.key : false
 				this.selectElement.appendChild(optionElement)
 			}

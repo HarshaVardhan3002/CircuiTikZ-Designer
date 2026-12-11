@@ -1,4 +1,5 @@
 import { ChoiceEntry, EditableProperty, Undo } from "../internal"
+import { bindUi } from "../i18n"
 
 export type RadioButtonOption = ChoiceEntry & { isMaterialSymbol: boolean }
 
@@ -27,7 +28,7 @@ export class RadioButtonProperty<T extends RadioButtonOption> extends EditablePr
 		{
 			let labelElement = document.createElement("span") as HTMLSpanElement
 			labelElement.classList.add("col-4", "input-group-text")
-			labelElement.innerText = this.label
+			bindUi(labelElement, this.label, "text")
 			col.appendChild(labelElement)
 
 			const btnLabelClasses = [
@@ -59,7 +60,7 @@ export class RadioButtonProperty<T extends RadioButtonOption> extends EditablePr
 
 				let labelElement = document.createElement("label") as HTMLLabelElement
 				labelElement.classList.add(...btnLabelClasses)
-				labelElement.innerText = option.name
+				bindUi(labelElement, option.name, "text")
 				if (option.isMaterialSymbol) {
 					labelElement.classList.add("material-symbols-outlined")
 				}

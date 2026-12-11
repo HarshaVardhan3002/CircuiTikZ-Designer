@@ -676,6 +676,189 @@ const de: Dict = {
 
 const dictionaries: Record<Locale, Dict> = { en, de }
 
+/**
+ * German for the property panels. These labels are written in English where each panel is built
+ * (component classes, controllers), so they are keyed by that English text rather than by an id.
+ * CircuiTikZ keywords shown as choices (north, dashed, latex, tiny, circ, ...) stay as they are:
+ * they are what the exported code says.
+ */
+const deUi: Dict = {
+	// Environment panel
+	"Environment Variable Presets": "Voreinstellungen der Umgebung",
+	"Change environment variables": "Umgebungsvariablen ändern",
+	Default: "Standard",
+	American: "USA",
+	European: "Europa",
+	"Voltage Style": "Spannungspfeile",
+	"Voltage Convention": "Zählpfeilsystem",
+	"Label Orientation": "Beschriftung",
+	"American Voltages": "Amerikanisch",
+	"European Voltages": "Europäisch",
+	"Straight Voltages": "Gerade",
+	"Raised Voltages": "Erhöht",
+	"Old Voltage Direction Convention": "Alt (old)",
+	"RP Voltage Direction Convention": "RP",
+	"EF Voltage Direction Convention": "EF",
+	"No Old Voltage Direction Convention": "Ohne alt (noold)",
+	"Smart Label Orientation": "Automatisch",
+	"Rotated Label Orientation": "Gedreht",
+	"Straight Label Orientation": "Waagerecht",
+
+	// Section headers and labels shared by components
+	Info: "Info",
+	"TikZ name": "TikZ-Name",
+	"Design Name": "Bezeichnung",
+	Name: "Name",
+	Options: "Optionen",
+	Label: "Beschriftung",
+	Text: "Text",
+	Stroke: "Linie",
+	Fill: "Füllung",
+	Color: "Farbe",
+	"Choose color": "Farbe wählen",
+	Opacity: "Deckkraft",
+	Width: "Breite",
+	Style: "Stil",
+	Scale: "Skalierung",
+	Mirror: "Spiegeln",
+	Invert: "Umkehren",
+	Poles: "Pole",
+	Start: "Anfang",
+	End: "Ende",
+	Arrows: "Pfeilspitzen",
+	Grouping: "Gruppierung",
+	Group: "Gruppieren",
+	Ungroup: "Gruppierung aufheben",
+	Ordering: "Reihenfolge",
+	Foreground: "Vordergrund",
+	Forward: "Nach vorne",
+	Backward: "Nach hinten",
+	Background: "Hintergrund",
+	"Symbol Orientation": "Ausrichtung",
+	"Rotate 90° CW": "90° rechts",
+	"Rotate 90° CCW": "90° links",
+	"Rotate 45° CW": "45° rechts",
+	"Rotate 45° CCW": "45° links",
+	"Flip horizontally": "Horizontal spiegeln",
+	"Flip vertically": "Vertikal spiegeln",
+	Align: "Ausrichten",
+	Distribute: "Verteilen",
+	Center: "Mitte",
+	Spacing: "Abstand",
+	Justify: "Blocksatz",
+
+	// Voltage and current annotations
+	"Voltage label": "Spannungsbeschriftung",
+	"Current label": "Strombeschriftung",
+	"Switch side": "Seite wechseln",
+	Backwards: "Rückwärts",
+	"Label below": "Beschriftung unten",
+	"At start": "Am Anfang",
+	Direction: "Richtung",
+	Distance: "Abstand",
+	"Distance from node": "Abstand vom Knoten",
+	Bump: "Wölbung",
+	"Voltage shift": "Verschiebung",
+	"How far along the line the current arrow is.": "Wie weit entlang der Leitung der Strompfeil sitzt.",
+	"How far away from the component the voltage arrow should start/end":
+		"Wie weit vom Bauteil entfernt der Spannungspfeil beginnt und endet",
+	"How much the voltage arrow should bump away from the component": "Wie stark sich der Spannungspfeil vom Bauteil wegwölbt",
+	american: "amerikanisch",
+	european: "europäisch",
+	straight: "gerade",
+	raised: "erhöht",
+	forward: "vorwärts",
+	backward: "rückwärts",
+	above: "oberhalb",
+	below: "unterhalb",
+	default: "Standard",
+	none: "keine",
+
+	// Text boxes and shapes
+	Position: "Position",
+	"Relative to": "Bezogen auf",
+	Canvas: "Zeichenfläche",
+	Component: "Bauteil",
+	Anchor: "Ankerpunkt",
+	Gap: "Lücke",
+	"Inner sep": "Innenabstand",
+	Fontsize: "Schriftgröße",
+	Hyphenation: "Silbentrennung",
+	Placeholder: "Platzhalter",
+	"text component": "Text eingeben",
+	"Invalid!": "Ungültig!",
+	"choose one": "bitte wählen",
+
+	// Splines
+	"Anchor continuity": "Übergang am Stützpunkt",
+	Corner: "Ecke",
+	"G¹ smooth": "G¹ glatt",
+	"C¹ mirror": "C¹ gespiegelt",
+	"Independent handles. Drag either side without affecting the other.":
+		"Unabhängige Griffe. Jede Seite lässt sich ziehen, ohne die andere zu verändern.",
+	"Handles share a tangent line; their lengths can differ.":
+		"Die Griffe liegen auf einer Tangente; ihre Längen dürfen sich unterscheiden.",
+	"Handles are mirrored: same direction, same length.": "Die Griffe sind gespiegelt: gleiche Richtung, gleiche Länge.",
+
+	// Tooltips for ordering, rotating and flipping
+	"Bring the component to the foreground": "Bauteil in den Vordergrund bringen",
+	"Bring the components to the foreground": "Bauteile in den Vordergrund bringen",
+	"Move the component one step towards the foreground": "Bauteil eine Ebene nach vorne",
+	"Move the components one step towards the foreground": "Bauteile eine Ebene nach vorne",
+	"Move the component one step towards the background": "Bauteil eine Ebene nach hinten",
+	"Move the components one step towards the background": "Bauteile eine Ebene nach hinten",
+	"Move the component to the background": "Bauteil in den Hintergrund bringen",
+	"Move the components to the background": "Bauteile in den Hintergrund bringen",
+	"Rotate the component 90 degrees clockwise": "Bauteil um 90° im Uhrzeigersinn drehen",
+	"Rotate the component 90 degrees counter clockwise": "Bauteil um 90° gegen den Uhrzeigersinn drehen",
+	"Rotate the component 45 degrees clockwise": "Bauteil um 45° im Uhrzeigersinn drehen",
+	"Rotate the component 45 degrees counter clockwise": "Bauteil um 45° gegen den Uhrzeigersinn drehen",
+	"Rotate the components 90 degrees clockwise": "Bauteile um 90° im Uhrzeigersinn drehen",
+	"Rotate the components 90 degrees counter clockwise": "Bauteile um 90° gegen den Uhrzeigersinn drehen",
+	"Rotate the components 45 degrees clockwise": "Bauteile um 45° im Uhrzeigersinn drehen",
+	"Rotate the components 45 degrees counter clockwise": "Bauteile um 45° gegen den Uhrzeigersinn drehen",
+	"Flip the component around its x-axis": "Bauteil an der x-Achse spiegeln",
+	"Flip the component around its y-axis": "Bauteil an der y-Achse spiegeln",
+	"Flip the components around its x-axis": "Bauteile an der x-Achse spiegeln",
+	"Flip the components around its y-axis": "Bauteile an der y-Achse spiegeln",
+}
+
+/** Translate an English property-panel label. Unknown labels are shown as they are. */
+export function tUi(english: string): string {
+	if (!english || currentLocale === "en") return english
+	return deUi[english.trim()] ?? english
+}
+
+type UiTarget = "html" | "text" | "tooltip" | "placeholder"
+/** Elements showing a translated label, so a language switch can update them (attached or not). */
+let uiBound: { ref: WeakRef<HTMLElement>; english: string; target: UiTarget }[] = []
+
+function writeUi(el: HTMLElement, value: string, target: UiTarget) {
+	if (target === "html") el.innerHTML = value
+	else if (target === "text") el.innerText = value
+	else if (target === "placeholder") (el as HTMLInputElement).placeholder = value
+	else el.setAttribute("data-bs-title", value)
+}
+
+/**
+ * Show `english` on `el` in the current language and keep it in step with later language
+ * switches. Property panels are built once and cached, so translating at build time alone
+ * would leave them in the old language.
+ */
+export function bindUi(el: HTMLElement, english: string, target: UiTarget = "html"): void {
+	writeUi(el, tUi(english), target)
+	if (uiBound.length > 2000) uiBound = uiBound.filter((b) => b.ref.deref())
+	uiBound.push({ ref: new WeakRef(el), english, target })
+}
+
+function refreshBoundUi() {
+	uiBound = uiBound.filter((b) => {
+		const el = b.ref.deref()
+		if (el) writeUi(el, tUi(b.english), b.target)
+		return !!el
+	})
+}
+
 let currentLocale: Locale = readInitialLocale()
 
 function readInitialLocale(): Locale {
@@ -695,6 +878,7 @@ export function setLocale(loc: Locale) {
 	localStorage.setItem("ctd-locale", loc)
 	document.documentElement.lang = loc
 	applyTranslations()
+	refreshBoundUi()
 	window.dispatchEvent(new CustomEvent("locale-changed", { detail: loc }))
 }
 
