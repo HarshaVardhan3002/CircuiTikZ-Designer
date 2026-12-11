@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- CircuiTikZ import: anchors such as `(oa.out)`, `(Q1.C)`, `(ic.pin 15)` and `(M1.north)` now resolve to the exact pin or compass point, including on rotated nodes and inside `(A |- B)` / `(A -| B)` intersections. Before, they snapped to the node's centre. An unknown anchor now gives a warning that lists the anchors that exist.
+- CircuiTikZ import: `\draw ... coordinate (a)` inside a path only names the point. Before, it also created an empty rectangle.
+- CircuiTikZ import: lowercase `l=`, `v=` and `i=` are always label, voltage and current annotations. Before, `to[short, l=...]` became an inductor and `to[short, v=...]` / `to[short, i=...]` became sources.
+- CircuiTikZ import: plain text nodes (`node {text}` without `draw`) no longer get a border.
+- CircuiTikZ import: key paths with `/` (`\ctikzset{resistors/scale=0.8}`, `voltage/distance from node=...`) no longer cause an "Unrecognised character '/'" warning.
+- TikZ export: coordinates on y = 0 are written as `0`, not `-0`.
+- AI provider keys are now really encrypted (AES-GCM, with a random non-extractable key kept in IndexedDB). Before, encryption always failed and keys were only base64-encoded. Keys saved by earlier versions are read and re-saved encrypted automatically.
+- The AI provider settings only show "Saved." once the config is actually stored, and show an error otherwise.
+- `npm install` works with npm 12, which refuses git dependencies by default.
+- `npm test` runs on Windows.
+
 ## [1.1.0]
 
 ### Added

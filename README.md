@@ -3,7 +3,7 @@
 [![License](https://img.shields.io/github/license/HarshaVardhan3002/CircuiTikZ-Designer)](LICENSE)
 ![Version](https://img.shields.io/badge/version-1.1.0-4f5bd5)
 ![GitHub last commit](https://img.shields.io/github/last-commit/HarshaVardhan3002/CircuiTikZ-Designer/main)
-![Tests](https://img.shields.io/badge/tests-198%20passing-2e9d5b)
+![Tests](https://img.shields.io/badge/tests-222%20passing-2e9d5b)
 
 An interactive, visual editor for drawing electrical circuit diagrams and exporting them as LaTeX/CircuiTi*k*Z code. Draw the circuit, export compilable Ti*k*Z, and paste it into your paper. You can also go the other way: paste existing CircuiTi*k*Z code and edit it visually, or (Beta) detect a circuit from a photo of a hand-drawn diagram.
 
@@ -29,7 +29,7 @@ An interactive, visual editor for drawing electrical circuit diagrams and export
 
 ### Stable
 
-- **Import CircuiTikZ code.** Paste code, drop a `.tex` / `.tikz` file, or open one, and get an editable diagram. The importer understands the common textbook idioms: short forms like `to[R=1k]`, `to[C, l=$C_1$]`, `node[op amp]`, `(A |- B)` intersections, named nodes, `..controls..` splines and more.
+- **Import CircuiTikZ code.** Paste code, drop a `.tex` / `.tikz` file, or open one, and get an editable diagram. The importer understands the common textbook idioms: short forms like `to[R=1k]`, `to[C, l=$C_1$]`, `node[op amp]`, named nodes and coordinates, `..controls..` splines and more. Pin and compass anchors such as `(oa.out)`, `(Q1.C)`, `(ic.pin 15)` and `(M1.north)` land on the exact pin, also on rotated nodes and inside `(A |- B)` intersections.
 - **Import report.** Every import that is not perfectly clean opens a report. Each warning shows the line and column, the source line, and a plain-English tip. Click an issue to jump to its line, then fix the source and press _Fix and retry_. The report can be copied or downloaded.
 - **JSON round trip.** Files saved by the Designer re-open with forgiving validation: missing optional fields become warnings, and unknown fields are kept.
 - **One Import dialog** with tabs for _Upload file_, _Paste code_ and _Image (Beta)_, plus automatic detection of JSON vs. CircuiTikZ.
@@ -127,7 +127,7 @@ npm install
 
 **If you see "Failed to fetch".** Some OpenAI-compatible gateways don't send CORS headers, so the browser blocks their replies. Run the included proxy (`npm run dev` already does) and set the base URL to `http://localhost:8787/v1`. By default the proxy forwards to `https://chat-ai.academiccloud.de`. To use another server, start it with `UPSTREAM=https://your.host node scripts/ai-proxy.mjs` (and `PORT=...` to change the port).
 
-**Your keys.** Keys are saved in this browser's local storage and sent only to the provider you configured. Anyone with access to this browser profile can read them.
+**Your keys.** Keys are sent only to the provider you configured. They are saved in this browser's local storage, encrypted with AES-GCM. The encryption key is random, created once per browser profile, and kept in IndexedDB in a form that page scripts can use but never read out. A copy of local storage (a backup or a synced profile) therefore doesn't reveal your keys. Someone who controls this browser profile can still use them, so don't save keys on a shared computer. If the browser can't encrypt (no Web Crypto or IndexedDB), keys are saved unencrypted and the console says so.
 
 ## Driving the editor from an agent (MCP, Beta)
 
@@ -152,12 +152,12 @@ npm test
 
 | Suite                                                                       | Tests   |
 | --------------------------------------------------------------------------- | ------- |
-| Import (lexer, parser, transformer, integration, fuzz)                      | 81      |
+| Import (lexer, parser, transformer, integration, fuzz)                      | 92      |
 | Spline round trip                                                           | 14      |
 | Spline stress                                                               | 8       |
 | Spline editing                                                              | 17      |
-| Vision (providers, prompt, schema, mapper, classifier, storage, vocabulary) | 78      |
-| **Total**                                                                   | **198** |
+| Vision (providers, prompt, schema, mapper, classifier, storage, vocabulary) | 91      |
+| **Total**                                                                   | **222** |
 
 The tests run directly on the TypeScript sources with Node. They need no browser and no build.
 
@@ -183,9 +183,8 @@ examples/                   example images and README screenshots
 
 ## Known limitations
 
-- **Import anchors.** References to component anchors such as `(oa.out)` or `(Q1.C)` currently resolve to the component's centre. For exact results, use plain coordinates.
-- **Inline coordinates.** `\draw ... coordinate (a)` inside a path is imported as an extra rectangle. A separate `\coordinate (a) at (x,y);` imports correctly.
-- **Labels on `short`.** `to[short, l=...]` can be imported as an inductor. Put labels on the component, not on the wire.
+- **Node placement keys.** `right`, `above`, `anchor=west` and similar are not applied yet: imported text is centred on its point. Move it after import, or write the position you want.
+- **Wire end markers.** Terminal decorations such as `-o` and `*-*` are read but not drawn.
 - **Not supported yet:** macros (`\newcommand`, `\def`; paste the expanded code), global `\ctikzset` settings, and PGF transforms such as `scale=`. The import report lists each of these when it skips one.
 - **Translation.** Most of the interface is in German, but a few panels (for example the environment variable presets) still show English.
 - **Beta features** depend on the model. Image detection can misread components, so always review its result.
