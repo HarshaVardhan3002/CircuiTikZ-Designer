@@ -86,7 +86,7 @@ export class VisionSettingsController {
 		}
 	}
 
-	private save(): void {
+	private async save(): Promise<void> {
 		const cfg = this.currentFormConfig()
 		const provider = getProvider(cfg.providerId)
 		if (!provider) {
@@ -98,9 +98,14 @@ export class VisionSettingsController {
 			this.flash(v.errors.join(" "), false)
 			return
 		}
-		saveProviderConfig(cfg)
-		setActiveProviderId(cfg.providerId)
-		this.flash("Saved.", true)
+		try {
+			await saveProviderConfig(cfg)
+			await setActiveProviderId(cfg.providerId)
+			this.flash("Saved.", true)
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err)
+			this.flash(`Couldn't save: ${msg}`, false)
+		}
 	}
 
 	private async test(): Promise<void> {
